@@ -1,7 +1,13 @@
-POLYSTRATA COMPANION KIT v1.1.0
+POLYSTRATA COMPANION KIT v1.2.0
 Windows x64  /  Qwen4 35B A3B  /  Local Agent Studio
 
 UPDATES
+Optional community GPU builds include KV fixes. Y opts in, Enter uses stock.
+After declining, run Enable_Custom_Engine.bat to opt in later. Stop both
+services first. The helper disappears after success. Relaunch normally.
+Start_PolyStrata.bat --stock selects the official engine again.
+Exported chats now include messages from before compaction.
+
 Normal launches check the latest stable Companion Kit release on GitHub.
 Press Y to download and install, Enter to skip, or D to disable checks.
 After updating, run Start_PolyStrata.bat again. Offline startup is supported

@@ -1062,7 +1062,7 @@ async function saveBackendConfig() {
     allow_outside_paths: document.getElementById("allow-outside").checked,
     web_enabled: document.getElementById("web-enabled").checked,
     auto_compact: document.getElementById("auto-compact").checked,
-    auto_compact_pct: Math.max(50, Math.min(98, parseInt(document.getElementById("auto-compact-pct").value, 10) || 90)),
+    auto_compact_pct: Math.max(50, Math.min(98, parseInt(document.getElementById("auto-compact-pct").value, 10) || 85)),
     auto_restore_kv: document.getElementById("auto-restore-kv").checked,
     enter_to_send: document.getElementById("enter-to-send").checked,
     max_steps: parseInt(document.getElementById("max-steps").value || "20", 10),
@@ -1256,7 +1256,7 @@ function renderCtxBadge(tokens, exact = true, method = "", cached = null) {
   const pfx = exact ? "" : "~";
   const maxK = Math.round(maxCtx / 1024) + "k";
   const autoOn = document.getElementById("auto-compact")?.checked;
-  const autoPct = Math.max(50, Math.min(98, parseInt(document.getElementById("auto-compact-pct")?.value, 10) || 90));
+  const autoPct = Math.max(50, Math.min(98, parseInt(document.getElementById("auto-compact-pct")?.value, 10) || 85));
 
   txt.textContent = `${pfx}${fmtTokens(tokens)} / ${maxK}`;
   bar.style.width = pct.toFixed(1) + "%";
@@ -1293,7 +1293,8 @@ async function refreshTokenCount(draft = null) {
         extra_sys: document.getElementById("extra-sys").value + (replyToggle.checked ? "\n\n" + replyRule : ""),
         allow_outside_paths: document.getElementById("allow-outside").checked,
         web_enabled: document.getElementById("web-enabled").checked,
-        messages: messages.map(m=>m.images?.length ? {...m,images:m.images.map(im=>({name:im.name}))}:m),
+        reasoning_mode: document.getElementById("reasoning-mode").value,
+        messages: messages.map(({checkpoints,...m})=>m.images?.length ? {...m,images:m.images.map(im=>({name:im.name}))}:m),
         include_tools: true,
       }),
     });
@@ -1635,7 +1636,7 @@ async function launchAgentRun() {
         allow_outside_paths: document.getElementById("allow-outside").checked,
         web_enabled: document.getElementById("web-enabled").checked,
         auto_compact: document.getElementById("auto-compact").checked,
-        auto_compact_pct: Math.max(50, Math.min(98, parseInt(document.getElementById("auto-compact-pct").value, 10) || 90)),
+        auto_compact_pct: Math.max(50, Math.min(98, parseInt(document.getElementById("auto-compact-pct").value, 10) || 85)),
         auto_restore_kv: document.getElementById("auto-restore-kv").checked,
         suggest_reply: suggestOn,
         max_ctx: serverMaxCtx || 0,
@@ -1838,7 +1839,12 @@ async function attachToRun(runId, chatId) {
             finalStatusClass = "pill warn";
           }
           scrollBottom();
+        } else if (ev.type === "live_context") {
+          ++tokReqSeq;
+          lastExactTokens = ev.tokens;
+          renderCtxBadge(ev.tokens, true, "server_usage", lastCachedTokens);
         } else if (ev.type === "step_start") {
+          ++tokReqSeq;
           curStepCard = null;
           speedBadge.textContent = `Step ${ev.step}/${ev.max_steps === 0 ? "∞" : ev.max_steps} • Prefilling...`;
           speedBadge.className = "pill warn";
@@ -1872,6 +1878,7 @@ async function attachToRun(runId, chatId) {
             speedBadge.className = finalStatusClass;
             if (ev.stats.cached_tokens != null) lastCachedTokens = ev.stats.cached_tokens;
             if (ev.stats.total_tokens || ev.stats.prompt_tokens) {
+              ++tokReqSeq;
               const tokShown = ev.stats.total_tokens || ev.stats.prompt_tokens;
               lastExactTokens = tokShown;
               renderCtxBadge(tokShown, true, "server_usage", lastCachedTokens);
@@ -2191,7 +2198,7 @@ async function initApp(initialConfig) {
     document.getElementById("allow-outside").checked = !!cfg.allow_outside_paths;
     document.getElementById("web-enabled").checked = !!cfg.web_enabled;
     document.getElementById("auto-compact").checked = cfg.auto_compact !== false;
-    document.getElementById("auto-compact-pct").value = cfg.auto_compact_pct || 90;
+    document.getElementById("auto-compact-pct").value = cfg.auto_compact_pct || 85;
     document.getElementById("auto-restore-kv").checked = cfg.auto_restore_kv !== false;
     document.getElementById("enter-to-send").checked = cfg.enter_to_send !== false;
     document.getElementById("max-steps").value = cfg.max_steps ?? 20;

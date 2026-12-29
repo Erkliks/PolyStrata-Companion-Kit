@@ -82,6 +82,30 @@ function renderHistory(overrideMsgs = null) {
   list.forEach((m, idx) => {
     if (m.role === "user") {
       flushSteps(false);
+      for (const cp of Array.isArray(m.checkpoints) ? m.checkpoints : []) {
+        if (!Array.isArray(cp?.messages)) continue;
+        const panel = document.createElement("details");
+        panel.className = "tool-card";
+        const title = document.createElement("summary");
+        title.className = "tool-head";
+        title.textContent = "▸ Previous conversation · " + cp.messages.length + " messages · " + fmtTokens(cp.tokens) + " tokens";
+        panel.append(title);
+        panel.addEventListener("toggle", () => {
+          if (!panel.open || panel.childElementCount > 1) return;
+          for (const old of cp.messages) {
+            const row = document.createElement("details");
+            row.className = "tool-body";
+            const head = document.createElement("summary");
+            head.textContent = old.role + " · " + String(old.content || old.name || "").slice(0,100);
+            const body = document.createElement("div");
+            body.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere";
+            body.textContent = [old.think,old.content,old.tool_calls && JSON.stringify(old.tool_calls,null,2)].filter(Boolean).join("\n\n");
+            row.append(head,body);
+            panel.append(row);
+          }
+        });
+        chat.append(panel);
+      }
       chat.appendChild(makeUserCard(m.content, !!m.compacted, m.images || [], idx));
     } else if (m.role === "assistant") {
       const isFinalTurn = idx === lastIdx && (!m.tool_calls || !m.tool_calls.length);
@@ -111,7 +135,7 @@ function makeUserCard(content, compacted = false, images = [], idx = -1) {
     const firstNl = String(content).indexOf("\n\n");
     const head = firstNl !== -1 ? content.slice(0, firstNl) : "Compacted Context Summary";
     const body = firstNl !== -1 ? content.slice(firstNl + 2) : content;
-    const actions = idx >= 0 && !activeRunId
+    const actions = idx >= 0 && !activeRunId && !historyMessages[idx]?.checkpoints
       ? `<div class="msg-actions"><button onclick="rewindToUser(${idx})">Rewind</button></div>`
       : "";
     el.innerHTML = `<div class="msg-head"><span class="msg-role">Compacted Context</span>${actions}</div>` +

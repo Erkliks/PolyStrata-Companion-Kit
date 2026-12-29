@@ -81,8 +81,8 @@ def environment(folder,kind):
     env["PATH"]=os.pathsep.join(paths+[env.get("PATH","")])
     return env
 
-def probe(folder,kind):
-    result=subprocess.run([str(folder/"strata-poly.exe"),"--help"],cwd=folder,
+def probe(folder,kind,exe=None):
+    result=subprocess.run([str(exe or folder/"strata-poly.exe"),"--help"],cwd=folder,
             env=environment(folder,kind),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=45)
     if b"--model" not in result.stdout:
         raise RuntimeError(f"{kind.upper()} engine check failed ({result.returncode}). Check your display driver and Microsoft Visual C++ x64 runtime.")

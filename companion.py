@@ -4,6 +4,7 @@ import argparse, csv, json, os, re, socket, struct, subprocess as sp, sys, time
 from pathlib import Path
 import urllib.request, webbrowser
 import ctypes, weights, runtime
+from app import hardware
 
 ROOT = Path(__file__).resolve().parent
 APP = ROOT / "app"
@@ -307,8 +308,11 @@ def serve(py,config,card,profile,ctx,autobrowse):
         raise RuntimeError(f"Timed out waiting for {url}. Check model files and free RAM.")
     try:
         print("Starting the model server. Keep this window open.",flush=True)
-        start(["-m","serve.server","--engine","strata","--config",str(config),"--host","127.0.0.1",
+        try:
+            start(["-m","serve.server","--engine","strata","--config",str(config),"--host","127.0.0.1",
                "--port","8080","--no-api-key"],"http://127.0.0.1:8080/v1/models",600)
+        except (RuntimeError,OSError) as exc:
+            raise EngineStartupError(str(exc)) from exc
         start([str(ROOT/"local-agent"/"local_agent.py")],"http://127.0.0.1:8780/health",60)
         print("\nREADY   http://127.0.0.1:8780/    |    Ctrl+C stops both services.",flush=True)
         if autobrowse:
@@ -333,6 +337,8 @@ def main():
     parser.add_argument("--config-only",action="store_true")
     parser.add_argument("--no-browser",action="store_true")
     parser.add_argument("--skip-mmproj-download",action="store_true")
+    parser.add_argument("--choose-engine",action="store_true")
+    parser.add_argument("--stock",action="store_true")
     opts=parser.parse_args()
     preflight()
     kind=os.environ.get("COMPANION_BACKEND","cuda")
@@ -362,7 +368,23 @@ def main():
             print("On 16 GB of RAM, start at 256K. 768K and 1M may page heavily or fail to load.")
     if kind=="cuda":
         engine=runtime.install(ROOT,kind)
-    runtime.probe(engine,kind)
+    exe,custom=hardware.select(ROOT,engine,kind,card,opts.choose_engine,opts.stock)
+    if not custom:
+        runtime.probe(engine,kind,exe)
+    print("Selected engine:",exe.relative_to(engine),"(custom)" if custom else "(stock)")
+    if opts.choose_engine:
+        # A standalone opt-in must never trigger model or Python dependency downloads.
+        for key in context_menu(profile,card):
+            preset=CONF/f"strata-{profile}-{key}.json"
+            if preset.is_file():
+                cfg=json.loads(preset.read_bytes())
+                cfg["exe"]=str(exe)
+                tmp=preset.with_suffix(".tmp")
+                tmp.write_text(json.dumps(cfg,indent=2,ensure_ascii=False)+"
+",encoding="utf-8")
+                tmp.replace(preset)
+        print("Engine selection saved. Run Start_PolyStrata.bat to launch.")
+        return
     py=prepare()
     model=pick_model(opts.model,"IQ2_S" if gb==4 else "IQ3_XXS")
     print("Model:",model)
@@ -374,20 +396,37 @@ def main():
     data=configs(profile,card,model,mmproj=mmproj)
     for folder in (CONF,ROOT/"slot_cache",ROOT/"pin_cache"):
         folder.mkdir(exist_ok=True)
-    for key,cfg in data.items():
-        f=CONF/f"strata-{profile}-{key}.json"
-        tmp=f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cfg,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
-        tmp.replace(f)
-    print("Presets written to",CONF)
+    write_presets(data,profile,exe)
     if opts.config_only:
         return
     ctx=select_context(context_menu(profile,card),opts.context)
     if ctx in ("768k","1m"):
         size=CONTEXT[ctx]*10*(1088 if kv=="q8_0" else 576)/(2**30)
         print(f"{ctx.upper()} {kv} estimated KV backing: {size:.3f} GiB of system RAM.")
-        print("Long prompts can also raise VRAM use. Try 512K or 256K if memory is tight.")
-    serve(py,CONF/f"strata-{profile}-{ctx}.json",card,profile,ctx,not opts.no_browser)
+    config=CONF/f"strata-{profile}-{ctx}.json"
+    try:
+        serve(py,config,card,profile,ctx,not opts.no_browser)
+    except EngineStartupError:
+        if not custom:
+            raise
+        print("Custom engine startup failed. Retrying once with verified stock.")
+        exe,_=hardware.select(ROOT,engine,kind,card,stock=True)
+        runtime.probe(engine,kind,exe)
+        write_presets(data,profile,exe)
+        serve(py,config,card,profile,ctx,not opts.no_browser)
+
+class EngineStartupError(RuntimeError):
+    pass
+
+def write_presets(data,profile,exe):
+    for key,cfg in data.items():
+        cfg["exe"]=str(exe)
+        f=CONF/f"strata-{profile}-{key}.json"
+        tmp=f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cfg,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+        tmp.replace(f)
+    print("Presets written to",CONF)
+
 
 if __name__=="__main__":
     try:

@@ -26,4 +26,5 @@ __pycache__/
 
 /.kit-updates/
 /Update_Companion.bat
+/Enable_Custom_Engine.bat
 /KIT-SHA256.json

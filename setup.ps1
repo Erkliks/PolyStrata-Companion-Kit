@@ -140,7 +140,7 @@ function Select-Backend {
     if ($nv.Count) {return 'cuda'}
     if ($amd.Count) {return 'hip'}
     if ($cards.PNPDeviceID -like 'PCI\VEN_1002*') {
-        throw 'No RX 7600 detected. Install AMD Software Adrenalin Edition from https://www.amd.com/en/support/download/drivers.html and restart if using an RX 7600.'
+        throw 'This kit currently supports only RX 7600 on AMD. Other AMD GPUs are unsupported. If using RX 7600, check your driver.'
     }
     throw 'No supported display adapter detected. Install your GPU driver and retry.'
 }

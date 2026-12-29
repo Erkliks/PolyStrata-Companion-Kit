@@ -117,7 +117,7 @@ def load_config() -> dict:
         "allow_outside_paths": False,
         "web_enabled": False,
         "auto_compact": True,
-        "auto_compact_pct": 90,
+        "auto_compact_pct": 85,
         "auto_restore_kv": True,
         "enter_to_send": True,
         "last_chat_id": "",
@@ -2041,10 +2041,19 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                                        "parse_special": True, "add_special": False}, timeout=10)
                 tokens.raise_for_status()
                 return len(tokens.json()["tokens"]) + img_tok_pad, False, "llama_template"
+            clean = [{**m, "images": []} if m.get("images") else m for m in history]
+            chat = self._build_llm_messages(workspace, extra_sys, clean, allow_outside, web_enabled)
+            chat[0]["content"] = sys_prompt
+            mode = getattr(self, "count_mode", _default_reasoning_mode())
+            body = dict(companion_openai_count=True, model=model, messages=chat,
+                        chat_template_kwargs={"enable_thinking": mode != "off"},
+                        reasoning_effort="none" if mode == "off" else mode)
+            if active_tools:
+                body.update(tools=active_tools, tool_choice="auto")
             r = requests.post(f"{root}/v1/messages/count_tokens", json=body, timeout=60)
             if r.ok:
                 data = r.json()
-                if isinstance(data.get("input_tokens"), int):
+                if data.get("companion_openai_count") and isinstance(data.get("input_tokens"), int):
                     return int(data["input_tokens"]) + img_tok_pad, (image_count == 0), "polystrata"
         except Exception:
             pass
@@ -2054,6 +2063,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         if active_tools:
             parts.append(json.dumps(active_tools, ensure_ascii=False))
         for m in history:
+            if m.get("think"):
+                parts.append(m["think"])
             parts.append(f"{m.get('role', '')}: {m.get('content') or ''}")
             if m.get("tool_calls"):
                 parts.append(json.dumps(m["tool_calls"], ensure_ascii=False))
@@ -2088,6 +2099,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         model = req.get("model") or cfg["model"]
         extra_sys = str(req.get("extra_sys", ""))
         history = req.get("messages") or []
+        self.count_mode = req.get("reasoning_mode") or _default_reasoning_mode()
         include_tools = bool(req.get("include_tools", True))
         allow_outside = bool(cfg.get("allow_outside_paths", False))
         web_enabled = bool(cfg.get("web_enabled", False))
@@ -2168,6 +2180,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                     clean = {"role": "user", "content": parts if parts else ""}
                 else:
                     clean = {"role": role, "content": raw_content}
+                if role == "assistant" and m.get("think") and CONFIG["backend"] == "polystrata":
+                    clean["reasoning_content"] = m["think"]
                 if role == "assistant" and m.get("tool_calls"):
                     clean["tool_calls"] = m["tool_calls"]
                 if role == "tool" and m.get("tool_call_id"):
@@ -2220,17 +2234,24 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                 transcript_lines.append(f"[{idx}] {role}:\n{content}{tc_str}")
 
         transcript = "\n\n".join(transcript_lines)
-        # Guard against compaction prompt itself overflowing max_ctx when triggered near 90-98%
-        max_transcript_chars = max(24000, int(max_ctx * 2.4))
-        if len(transcript) > max_transcript_chars:
-            keep_head = int(max_transcript_chars * 0.25)
-            keep_tail = max_transcript_chars - keep_head
-            omitted = len(transcript) - max_transcript_chars
-            transcript = (
-                transcript[:keep_head]
-                + f"\n\n... [{omitted:,} middle transcript chars omitted to fit compaction window] ...\n\n"
-                + transcript[-keep_tail:]
-            )
+        # Bound each summary request by UTF-8 bytes, including for dense non-English text.
+        capacity = max(512, max_ctx - 6144)
+        parts = []
+        buf = bytearray()
+        for line in transcript.splitlines(keepends=True):
+            raw = line.encode()
+            if len(buf) + len(raw) > capacity and buf:
+                parts.append(buf.decode())
+                buf.clear()
+            while len(raw) > capacity:
+                cut = capacity
+                while raw[cut] & 0xC0 == 0x80:
+                    cut -= 1
+                parts.append(raw[:cut].decode())
+                raw = raw[cut:]
+            buf.extend(raw)
+        if buf:
+            parts.append(buf.decode())
 
         compact_sys = (
             "You are compacting a coding-agent conversation into a dense, lossless handoff summary "
@@ -2268,21 +2289,30 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         if CONFIG["backend"] == "llama.cpp":
             payload.pop("reasoning_effort", None)
             payload.pop("reasoning_budget", None)
-        resp = requests.post(f"{api_base}/chat/completions", json=payload, timeout=(15, 1800))
-        resp.encoding = "utf-8"
-        if not resp.ok:
-            raise RuntimeError(f"Compaction LLM error HTTP {resp.status_code}: {resp.text[:500]}")
-        data = resp.json()
-        summary = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-        summary = re.sub(r"<think>[\s\S]*?</think>", "", summary).strip()
-        summary = re.sub(r"<\|channel>[\s\S]*?<channel\|>", "", summary).strip()
-        if not summary:
-            raise RuntimeError("Model returned an empty compaction summary.")
+        summary = ""
+        for part in parts:
+            previous = ("Previous handoff (merge this with the following transcript):\n" + summary + "\n") if summary else ""
+            payload["messages"][1]["content"] = compact_user.removesuffix(transcript) + previous + part
+            resp = requests.post(f"{api_base}/chat/completions", json=payload, timeout=(15, 1800))
+            resp.encoding = "utf-8"
+            if not resp.ok:
+                raise RuntimeError(f"Compaction LLM error HTTP {resp.status_code}: {resp.text[:500]}")
+            data = resp.json()
+            summary = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            summary = re.sub(r"<think>[\s\S]*?</think>", "", summary).strip()
+            summary = re.sub(r"<\|channel>[\s\S]*?<channel\|>", "", summary).strip()
+            if not summary:
+                raise RuntimeError("Model returned an empty compaction summary.")
 
         before_label = f"{tok_before:,} tok" if exact_before else f"~{tok_before:,} tok"
+        # Keep previous checkpoints flat. Only active messages enter a model request.
+        checkpoints = list(history[0].get("checkpoints") or [])
+        checkpoints.append({"messages": [{k:v for k,v in m.items() if k != "checkpoints"} for m in history],
+                            "tokens": tok_before, "created_at": time.time()})
         compacted_messages = [
             {
                 "role": "user",
+                "checkpoints": checkpoints,
                 "content": f"[COMPACTED CONTEXT SUMMARY — {len(history)} messages ({before_label})]\n\n{summary}",
                 "compacted": True,
             },
@@ -2340,7 +2370,15 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                 allow_outside=allow_outside, web_enabled=web_enabled, max_ctx=live_max_ctx,
             )
             if chat_id:
-                _persist_chat_messages(chat_id, result["messages"], last_tokens=result.get("tokens_after"))
+                with CHAT_LOCK:
+                    saved = load_chat_unlocked(chat_id)
+                    if history_prefix_hash(saved["messages"]) != history_prefix_hash(history):
+                        raise ValueError("This conversation changed. Reload before compacting.")
+                    saved.update(messages=result["messages"], last_tokens=result.get("tokens_after"), updated_at=time.time())
+                    save_chat_unlocked(saved)
+                global LAST_SLOT_CHAT_ID
+                with STATE_LOCK:
+                    LAST_SLOT_CHAT_ID = None
             self._send_json(200, result)
         except Exception as e:
             self._send_json(502, {"error": f"Compaction request failed: {e}"})
@@ -2440,7 +2478,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         allow_outside = bool(cfg.get("allow_outside_paths", False))
         web_enabled = bool(cfg.get("web_enabled", False))
         auto_compact = bool(req.get("auto_compact", cfg.get("auto_compact", True)))
-        auto_compact_pct = max(50, min(98, int(req.get("auto_compact_pct", cfg.get("auto_compact_pct", 90)) or 90)))
+        auto_compact_pct = max(50, min(98, int(req.get("auto_compact_pct", cfg.get("auto_compact_pct", 85)) or 85)))
         auto_restore_kv = cfg["backend"] == "polystrata" and bool(req.get("auto_restore_kv", cfg.get("auto_restore_kv", True)))
         requested_steps = req.get("max_steps")
         max_steps = max(0, min(50, int(cfg["max_steps"] if requested_steps is None else requested_steps)))
@@ -2541,7 +2579,9 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         extra_sys = p["extra_sys"]
         live_max_ctx = p["live_max_ctx"]
         active_tools = get_active_tools(web_enabled)
-        compact_threshold = max(512, int(live_max_ctx * auto_compact_pct / 100.0))
+        self.count_mode = reasoning_mode
+        reserve = {"off": 0, "low": 4096, "high": 16384, "xhigh": 24576}.get(reasoning_mode, 8192) + 4096
+        compact_threshold = min(int(live_max_ctx * auto_compact_pct / 100), live_max_ctx - min(reserve, live_max_ctx // 2))
         cancel_evt = run.cancel_evt
 
         run.emit({"type": "run_start", "run_id": run.run_id, "chat_id": chat_id, "workspace": workspace, "max_ctx": live_max_ctx})
@@ -2554,7 +2594,6 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         )
         new_messages_out = []
         history_replaced = False
-        auto_compact_count = 0
 
         try:
             # Seamless auto-restore KV if this chat has a valid prefix-matching .bin and slot 0 is on another chat
@@ -2590,7 +2629,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                     break
 
                 # Auto-compact guard (pre-turn on step 1, or mid-loop on steps 2+) at >= auto_compact_pct%
-                if auto_compact and auto_compact_count < 2 and len(working_history) >= 3:
+                if auto_compact and len(working_history) >= 3:
                     cur_tok, _, _ = self._count_exact_tokens(
                         api_base, model, workspace, extra_sys, llm_working,
                         include_tools=True, allow_outside=allow_outside, web_enabled=web_enabled,
@@ -2615,6 +2654,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                                     api_base, model, workspace, extra_sys, to_compact,
                                     allow_outside=allow_outside, web_enabled=web_enabled, max_ctx=live_max_ctx,
                                 )
+                                if cancel_evt.is_set():
+                                    break
                                 if preserve_last_user:
                                     working_history = list(c_res["messages"]) + [working_history[-1]]
                                 else:
@@ -2628,7 +2669,6 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                                     allow_outside=allow_outside, web_enabled=web_enabled,
                                 )
                                 history_replaced = True
-                                auto_compact_count += 1
                                 _persist_chat_messages(chat_id, working_history, last_tokens=c_res.get("tokens_after"))
                                 run.emit({
                                     "type": "auto_compact_done",
@@ -2674,6 +2714,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                 if llama:
                     payload.pop("reasoning_effort", None)
                     payload.pop("reasoning_budget", None)
+                if not llama:
+                    payload["companion_live_context"] = True
                 payload["return_progress"] = True
                 pp_rate = None
                 last_progress = 0.0
@@ -2697,6 +2739,24 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                         timeout=(15, 7200),
                     )
                     resp.encoding = "utf-8"
+                    if (auto_compact and resp.status_code == 400 and len(working_history) >= 3
+                            and "exceeds the context window" in resp.text.lower() and not cancel_evt.is_set()):
+                        resp.close()
+                        tail = working_history[-1:] if working_history[-1]["role"] == "user" else []
+                        old = working_history[:-1] if tail else working_history
+                        run.emit({"type":"note", "message":"Context full. Compacting before one inference retry."})
+                        reduced = self._run_compaction(api_base, model, workspace, extra_sys, old,
+                            allow_outside=allow_outside, web_enabled=web_enabled, max_ctx=live_max_ctx)
+                        if cancel_evt.is_set():
+                            break
+                        working_history = reduced["messages"] + (tail or [{"role":"user","content":"Continue the current task."}])
+                        llm_working = list(working_history)
+                        messages = self._build_llm_messages(workspace, extra_sys, llm_working, allow_outside, web_enabled)
+                        payload["messages"] = messages
+                        history_replaced = True
+                        _persist_chat_messages(chat_id, working_history, reduced["tokens_after"])
+                        resp = requests.post(f"{api_base}/chat/completions", json=payload, stream=True, timeout=(15,7200))
+                        resp.encoding = "utf-8"
                     if not resp.ok:
                         err_text = resp.text[:600]
                         run.emit({"type": "error", "message": f"LLM HTTP {resp.status_code}: {err_text}"})
@@ -2719,6 +2779,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                         except json.JSONDecodeError:
                             continue
 
+                        if isinstance(chunk.get("companion_context"), int):
+                            run.emit({"type": "live_context", "tokens": chunk["companion_context"]})
                         progress = chunk.get("prompt_progress")
                         if isinstance(progress, dict) and t_first is None:
                             try:
@@ -2826,6 +2888,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                 assistant_msg = {"role": "assistant", "content": full_content}
                 if tool_calls:
                     assistant_msg["tool_calls"] = tool_calls
+                if full_think and not llama:
+                    assistant_msg["reasoning_content"] = full_think
                 messages.append(assistant_msg)
                 display_content = full_content
                 reply_suffix = ""

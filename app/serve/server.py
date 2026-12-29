@@ -12809,6 +12809,8 @@ class Service:
                                                     sse_bytes, consumed, joined = fast_res
                                                     used = cand[:consumed]
                                                     n += consumed
+                                                    if getattr(cancel, "_kit_live", False):
+                                                        cancel._kit_generated = n
                                                     if first_engine_token_s is None:
                                                         first_engine_token_s = round(time.perf_counter() - waiting, 3)
                                                         with self.status_lock:
@@ -12860,6 +12862,8 @@ class Service:
                                         stop_gen = True
                                         break
                                     n += 1
+                                    if getattr(cancel, "_kit_live", False):
+                                        cancel._kit_generated = n
                                     if first_engine_token_s is None:
                                         first_engine_token_s = round(time.perf_counter() - waiting, 3)
                                         with self.status_lock:
@@ -13613,6 +13617,11 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     # that does not.  When opt-in per-request X-Strata-Progress is active, it supersedes legacy global prompt_progress
     # so concurrent requests never cross-talk or emit progress chunks after the assistant role chunk.
     want_progress = bool(req.get("return_progress")) and strata_progress is None
+    live = bool(req.get("companion_live_context")) and want_progress
+    if live:
+        cancel._kit_live = True
+        cancel._kit_generated = 0
+        last_count = -1
 
     def chunk(delta, finish=None):
         return {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model,
@@ -13657,6 +13666,10 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force,
                                                        declared_only=True, **run_kw):
         born = getattr(svc.engine, "gen", born)
+        if live and cancel._kit_generated and cancel._kit_generated >= last_count + 8:
+            last_count = cancel._kit_generated
+            yield from first()
+            yield {**chunk({}), "companion_context": len(ids) + last_count}
         if kind == "ping":
             # a PP line or queue wait: emit opt-in per-request strata_progress events before first output token
             sp = strata_progress.take_pending() if strata_progress is not None else None
@@ -15831,6 +15844,18 @@ def make_handler(svc: Service):
             """Anthropic's token count, which Claude Code asks for its context figures: the prompt this server would
             read for the same request, rendered and tokenized - the model does not run."""
             counter = svc.counter_for(req.get("model"))     # #38: another installed model's, its engine not started
+            if req.pop("companion_openai_count", False):
+                req = counter.with_shared(req, "openai")
+                messages, tools, kw = openai_to_messages(req)
+                require_messages(messages)
+                if kw.get("preserve_thinking") is not False:
+                    if getattr(counter, "restore_reasoning_enabled", False):
+                        messages = counter._restore_reasoning(messages)
+                    if counter.preserve_thinking:
+                        messages = counter.restore_reasoning(messages)
+                count = len(counter.encode_prompt(messages, tools, kw, store=False))
+                self._json(200, {"input_tokens": count, "companion_openai_count": True})
+                return
             req = counter.with_shared(req, "anthropic")
             messages, tools, kw = anthropic_to_messages(req, counter.anthropic_think_unasked)
             stop_strings(req)                                 # the same 400 as the request itself would get
