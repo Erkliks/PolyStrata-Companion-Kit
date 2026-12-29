@@ -209,6 +209,15 @@ try {
     $parameters=@($args | Select-Object -Skip 1)
     $rc=Start-Companion $profileName $parameters
     if ($rc -ne 0 -or $parameters -contains '--check-only') {exit $rc}
+    if ($parameters -notcontains '--config-only' -and -not (Test-Path -LiteralPath (Join-Path $actual '.git'))) {
+        & $script:SelectedPython -I -B -u (Join-Path $PSScriptRoot 'updater.py') --startup
+        if ($LASTEXITCODE -eq 10) {
+            Write-Host 'Press Enter to close this window.'
+            [void][Console]::ReadLine()
+            exit 0
+        }
+        if ($LASTEXITCODE -ne 0) {exit 1}
+    }
     & $script:SelectedPython -B -u (Join-Path $PSScriptRoot 'companion.py') $profileName @parameters
     exit $LASTEXITCODE
 } catch {

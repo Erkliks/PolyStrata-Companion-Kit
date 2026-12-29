@@ -23,3 +23,7 @@ __pycache__/
 *.zip
 .env
 .env.*
+
+/.kit-updates/
+/Update_Companion.bat
+/KIT-SHA256.json

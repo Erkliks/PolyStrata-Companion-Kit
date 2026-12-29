@@ -1,5 +1,14 @@
-POLYSTRATA COMPANION KIT v1.0.0
+POLYSTRATA COMPANION KIT v1.1.0
 Windows x64  /  Qwen4 35B A3B  /  Local Agent Studio
+
+UPDATES
+Normal launches check the latest stable Companion Kit release on GitHub.
+Press Y to download and install, Enter to skip, or D to disable checks.
+After updating, run Start_PolyStrata.bat again. Offline startup is supported
+once the model, dependencies and GPU runtime are installed.
+To check manually, run Update_Companion.bat from the release page beside
+your existing Start_PolyStrata.bat. Close both services first.
+Keep personal UI edits in local-agent/custom, away from stock files.
 
 FIRST START
 
