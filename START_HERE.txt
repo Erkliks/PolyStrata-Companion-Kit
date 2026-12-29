@@ -6,9 +6,8 @@ Normal launches check the latest stable Companion Kit release on GitHub.
 Press Y to download and install, Enter to skip, or D to disable checks.
 After updating, run Start_PolyStrata.bat again. Offline startup is supported
 once the model, dependencies and GPU runtime are installed.
-To check manually, run Update_Companion.bat from the release page beside
-your existing Start_PolyStrata.bat. Close both services first.
-Keep personal UI edits in local-agent/custom, away from stock files.
+To check manually, close both services and run python -I updater.py
+from this kit folder.
 
 FIRST START
 
@@ -97,7 +96,7 @@ Both 4 GB profiles, RTX 20 series, RX 7600 and RTX 5060 Ti use Q8_0 KV.
 RTX 30/40 profiles with at least 8 GB VRAM use NVFP4 KV.
 The launcher prints the GPU capability and chosen format before loading.
 GPU capability reference https://developer.nvidia.com/cuda/gpus
-Engine option reference — run strata-poly.exe --help in this folder.
+Engine option reference вЂ” run strata-poly.exe --help in this folder.
 
 Estimated pinned system RAM for KV alone on this Qwen4 model
 

@@ -11,13 +11,11 @@ Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Downloa
 
 ## Upgrading an existing Companion Kit
 
-1. Close the agent and model server. Back up changes to stock files, especially custom edits made directly in index.html, core.js or server.py.
-2. Download [Update_Companion.bat](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.1.0/Update_Companion.bat) into the same dedicated folder as Start_PolyStrata.bat. The standalone updater needs Python 3.10 or later. It supports v1.0.0 and complete pre-release kits with the same layout. For a standalone agent, a custom installation split across folders, or an installation mixed into Downloads, use a fresh kit folder.
-3. Double-click the update BAT, check the version and press Y. Relaunch the normal BAT and reload the browser tab. Personal files under local-agent/custom, settings, conversations, caches, downloaded models and installed runtimes stay in place. The update replaces stock files and leaves obsolete files alone.
+From v1.1.0 onward, accept the update when the launcher offers it. Close any running services first. On older versions, back up your installation and extract the full release ZIP into a fresh folder. Keep your old folder until you have checked your projects, settings and saves. Existing compatible model files can be reused.
 
-Normal startup checks GitHub's latest stable kit release. GitHub receives a standard HTTPS request. Enter skips, D disables future checks, and Y downloads the ZIP. A failed network check continues startup. For a manual check, run the standalone BAT or run python -I updater.py in the installation. Running the manual check when up to date offers to re-enable checks. Git checkouts use Git instead.
+Normal startup checks GitHub's latest stable kit release. GitHub receives a standard HTTPS request. Enter skips, D disables future checks, and Y downloads the ZIP. A failed network check continues startup. For a manual check, run `python -I updater.py` in the installation. Running the manual check when up to date offers to re-enable checks. Git checkouts use Git instead.
 
-This release pins PolyStrata v0.2.20-poly.16. An engine release on its own does not trigger a kit update. GitHub's release SHA-256 and the included file manifest are checked before installation. Trust depends on the GitHub repository and maintainers. Changed files are backed up in .kit-updates. Failed file replacements trigger rollback. If power is lost, rerun the standalone BAT to recover before launching. The updater does not erase backups or reinstall an older release after a runtime failure.
+This release pins PolyStrata v0.2.20-poly.16. An engine release on its own does not trigger a kit update. GitHub's release SHA-256 and the included file manifest are checked before installation. Trust depends on the GitHub repository and maintainers. Changed files are backed up in .kit-updates. Failed file replacements trigger rollback. If power is lost, run `python -I updater.py` to recover before launching. The updater does not erase backups or reinstall an older release after a runtime failure.
 
 ## Your data
 
