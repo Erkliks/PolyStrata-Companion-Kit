@@ -380,8 +380,7 @@ def main():
                 cfg=json.loads(preset.read_bytes())
                 cfg["exe"]=str(exe)
                 tmp=preset.with_suffix(".tmp")
-                tmp.write_text(json.dumps(cfg,indent=2,ensure_ascii=False)+"
-",encoding="utf-8")
+                tmp.write_text(json.dumps(cfg,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
                 tmp.replace(preset)
         print("Engine selection saved. Run Start_PolyStrata.bat to launch.")
         return
