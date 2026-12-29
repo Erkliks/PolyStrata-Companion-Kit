@@ -1,0 +1,106 @@
+"""Windows runtime installer for PolyStrata v0.2.20-poly.16."""
+import ctypes, json, os, re, shutil, subprocess, tempfile, zipfile
+from pathlib import Path
+import weights
+
+BASE="https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.16/strata-poly-windows-x64-"
+CUDA=("cuda-engine",BASE+"5b8b827ef8390f97.zip",121854879,"0c88edbc21f0799761a8595c37563d5f97d3b65fa5aa2673dd0377ed8925df5e")
+BLAS=("cublas","https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.0.0.19-archive.zip",399809469,"c8fb12715b9639f51983315cc4b195e272128c675aa3766b13c4f470b892e6c8")
+HIP=("hip-rdna3",BASE+"hip-rdna3-9116f14677184588.zip",220497912,"2ed428f472620129e2b4f669ec927ef91a2f55c925e09fa2ffd903832916b2f8")
+PACKAGES={"hip":[HIP],"cuda":[CUDA,BLAS]}
+DLLS=["cublas64_13.dll","cublasLt64_13.dll","nvblas64_13.dll"]
+def directory(root,kind):
+    return root/"runtime"/(kind+"-poly16")
+
+def validate(folder,kind):
+    meta=json.loads((folder/"BUILD.json").read_text("utf8"))
+    required=["strata-poly.exe"]
+    if kind=="hip":
+        if "gfx1102" not in meta.get("archs",[]):
+            raise ValueError("Wrong HIP release for RX 7600.")
+        required+=["amdhip64_7.dll","rocm/.kpack/blas_lib_gfx1102.kpack"]
+        if not (folder/"rocm/bin").is_dir():
+            raise ValueError("Missing HIP runtime libraries.")
+    else:
+        required+=DLLS
+        if str(meta.get("cuda"))!="13.0":
+            raise ValueError("Wrong CUDA release.")
+    for name in required:
+        if not (folder/name).is_file():
+            raise ValueError(f"Missing runtime file {name}. Extract the kit into a fresh folder and retry.")
+
+def extract(archive,stage,blas):
+    with zipfile.ZipFile(archive) as z:
+        for entry in z.infolist():
+            name=entry.filename
+            p=Path(name)
+            if p.anchor or ".." in p.parts or ":" in name:
+                raise ValueError("Unexpected archive path.")
+            if blas:
+                if p.name not in DLLS+["LICENSE"]:
+                    continue
+                target=stage/("cuBLAS-LICENSE" if p.name=="LICENSE" else p.name)
+                with z.open(entry) as src,target.open("xb") as dst:
+                    shutil.copyfileobj(src,dst,1024*1024)
+            else:
+                z.extract(entry,stage)
+
+def install(root,kind):
+    target=directory(root,kind)
+    if target.exists():
+        validate(target,kind)
+        return target
+    packages=PACKAGES[kind]
+    print(f"Installing {kind.upper()} runtime from PolyStrata"+(" and NVIDIA" if kind=="cuda" else "")+
+          f" ({sum(x[2] for x in packages)/1e6:.0f} MB).")
+    if shutil.disk_usage(root).free < 2*2**30:
+        raise ValueError("Allow 2 GiB free for runtime setup.")
+    target.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent,prefix="setup-") as tmp:
+        stage=Path(tmp)/"engine"
+        stage.mkdir()
+        archives=[]
+        for name,url,size,digest in packages:
+            archive=target.parent/(name+"-"+digest[:10]+".zip")
+            weights.fetch(archive,url,size,digest)
+            extract(archive,stage,name=="cublas")
+            archives.append(archive)
+        validate(stage,kind)
+        stage.rename(target)
+        for archive in archives:
+            archive.unlink()
+    return target
+
+def environment(folder,kind):
+    env=os.environ.copy()
+    paths=[str(folder)]
+    if kind=="hip":
+        paths.append(str(folder/"rocm/bin"))
+        for k in ("HIP_PATH","HIP_DEVICE_LIB_PATH","LLVM_PATH","CUDA_VISIBLE_DEVICES","HIP_VISIBLE_DEVICES","ROCR_VISIBLE_DEVICES","GPU_DEVICE_ORDINAL"):
+            env.pop(k,None)
+    env["PATH"]=os.pathsep.join(paths+[env.get("PATH","")])
+    return env
+
+def probe(folder,kind):
+    result=subprocess.run([str(folder/"strata-poly.exe"),"--help"],cwd=folder,
+            env=environment(folder,kind),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=45)
+    if b"--model" not in result.stdout:
+        raise RuntimeError(f"{kind.upper()} engine check failed ({result.returncode}). Check your display driver and Microsoft Visual C++ x64 runtime.")
+
+def amd_card(folder):
+    with os.add_dll_directory(str(folder)),os.add_dll_directory(str(folder/"rocm/bin")):
+        hip=ctypes.WinDLL(str(folder/"amdhip64_7.dll"))
+        def check(code):
+            if code:
+                raise RuntimeError(f"HIP error {code}. Update AMD Software Adrenalin Edition, restart and retry.")
+        count=ctypes.c_int()
+        check(hip.hipGetDeviceCount(ctypes.byref(count)))
+        for i in range(count.value):
+            name=ctypes.create_string_buffer(256)
+            check(hip.hipDeviceGetName(name,len(name),i))
+            label=name.value.decode(errors="replace")
+            if re.search(r"\bRX\s*7600\s*$",label,re.I):
+                size=ctypes.c_size_t()
+                check(hip.hipDeviceTotalMem(ctypes.byref(size),i))
+                return (str(i),label,size.value//2**20,"gfx1102")
+    raise ValueError("HIP did not find an RX 7600. Check the AMD driver.")

@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="agent-session" content="__AGENT_SESSION__">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PolyStrata Studio — Local Agent</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/custom/theme.css" id="custom-theme">
+</head>
+<body>
+<div id="app">
+  <!-- LEFT SIDEBAR: CHAT HISTORY -->
+  <aside id="left-rail">
+    <div class="rail-top">
+      <div class="brand-row">
+        <div class="brand">
+          <div class="brand-mark">P</div>
+          <span>PolyStrata Studio</span>
+        </div>
+        <button class="ghost icon-btn" onclick="toggleLeftRail()" title="Hide chat history">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
+      </div>
+      <button id="new-chat-btn" class="primary" onclick="createNewChat()">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        New Chat
+      </button>
+      <div class="search-wrap">
+        <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="chat-search" placeholder="Search chats..." oninput="renderChatList()">
+      </div>
+      <div class="seg">
+        <button id="grp-date" class="active" onclick="setGroupMode('date')">By Date</button>
+        <button id="grp-ws" onclick="setGroupMode('workspace')">By Workspace</button>
+      </div>
+    </div>
+
+    <div id="chat-list"></div>
+
+    <div class="rail-foot">
+      <button id="backend-mini" onclick="openInspectorTab('model'); checkBackend();" title="Check backend status">
+        <span id="backend-dot" class="dot"></span>
+        <span id="backend-mini-label">Checking backend...</span>
+      </button>
+      <button class="sm" onclick="document.getElementById('import-file').click()" title="Import a chat .json file">Import</button>
+      <input type="file" id="import-file" accept=".json" style="display:none" onchange="importSessionFile(event)">
+    </div>
+  </aside>
+
+  <!-- CENTER PANE: CHAT CANVAS + FLOATING COMPOSER -->
+  <main id="center">
+    <header id="topbar">
+      <div class="tb-left">
+        <button id="open-left-btn" class="ghost icon-btn" onclick="toggleLeftRail()" title="Show chat history" style="display:none;">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        </button>
+        <div id="active-title" onclick="startTopTitleEdit()" title="Click to rename chat">New Chat</div>
+        <input type="text" id="active-title-input" style="display:none;" onkeydown="onTopTitleKey(event)" onblur="commitTopTitleEdit()">
+        <button id="ws-chip" onclick="openInspectorTab('files')" title="Active workspace">
+          <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span id="ws-chip-name">...</span>
+        </button>
+        <span id="outside-pill" class="pill warn" style="display:none;" title="File tools can access paths outside the active workspace">Full PC Paths</span>
+      </div>
+      <div class="tb-right">
+        <button id="kv-top-btn" class="sm" onclick="onTopKvClick()" title="Save or restore this chat's PolyStrata KV cache">
+          <svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span id="kv-top-label">Save KV</span>
+        </button>
+        <div id="ctx-pill" title="Prompt context usage">
+          <span id="ctx-text">—</span>
+          <div id="ctx-bar" class="ctx-bar"></div>
+        </div>
+        <button id="compact-btn" class="sm" onclick="compactChat()" title="Summarize conversation to free context (/compact)">Compact</button>
+        <button id="toggle-right-btn" class="ghost icon-btn" onclick="toggleRightRail()" title="Toggle inspector panel">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="bg-run-banner">
+      <div class="row">
+        <span class="dot ok pulse"></span>
+        <span id="bg-run-text">Another chat is running...</span>
+      </div>
+      <button class="sm primary" id="bg-run-jump-btn">Switch to it</button>
+    </div>
+
+    <div id="chat"></div>
+
+    <div id="composer-wrap">
+      <div id="composer-inner">
+        <div class="reply-bar" id="reply-bar" style="display:none;">
+          <button id="auto-reply-chip" type="button" title="Insert this suggested reply" hidden></button>
+          <span id="auto-reply-note" role="status" hidden></span>
+        </div>
+
+        <div id="composer-card">
+          <div id="pdf-tray" aria-live="polite"></div>
+          <div id="img-tray"></div>
+          <textarea id="user-input" rows="1" placeholder="Message Local Agent... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)"></textarea>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <button class="ghost icon-btn" onclick="document.getElementById('img-file').click()" title="Attach PDFs, images or text files">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <input type="file" id="img-file" multiple style="display:none" onchange="handleDroppedFiles(event.target.files); event.target.value='';">
+
+              <select id="reasoning-mode" title="Thinking effort" onchange="onChatSettingChanged()">
+                <option value="off">Thinking: Off</option>
+                <option value="low">Thinking: Low</option>
+                <option value="medium">Thinking: Medium</option>
+                <option value="high">Thinking: High</option>
+                <option value="xhigh">Thinking: XHigh</option>
+              </select>
+
+              <button id="web-pill-btn" class="sm" onclick="toggleWebFromBar()" title="Toggle web search and fetch tools">Web: Off</button>
+              <button id="approval-chip" class="sm ghost" onclick="openInspectorTab('agent')" title="Tool approval policy"></button>
+            </div>
+            <div class="composer-right">
+              <span id="speed-badge" class="pill">Idle</span>
+              <button id="send-btn" class="primary" onclick="sendMessage()">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- RIGHT INSPECTOR DRAWER -->
+  <aside id="right-rail">
+    <div class="insp-tabs">
+      <div class="seg grow">
+        <button id="tab-btn-files" class="active" onclick="selectInspectorTab('files')">Files</button>
+        <button id="tab-btn-model" onclick="selectInspectorTab('model')">Model &amp; KV</button>
+        <button id="tab-btn-agent" onclick="selectInspectorTab('agent')">Agent</button>
+      </div>
+      <button class="ghost icon-btn" onclick="toggleRightRail()" title="Close inspector">
+        <svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="insp-body">
+      <!-- TAB 1: WORKSPACE FILES -->
+      <div id="tab-files" class="tab-pane active">
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Workspace</span>
+            <button class="xs ghost" onclick="refreshFiles(currentTreePath)" title="Refresh files">Refresh</button>
+          </div>
+          <div class="row">
+            <input type="text" id="ws-input" placeholder="C:\path\to\project" onkeydown="if(event.key==='Enter') applyWorkspace()">
+            <button class="sm primary" onclick="applyWorkspace()">Set</button>
+          </div>
+          <div id="quick-ws-row" class="row" style="flex-wrap:wrap; gap:4px; display:none;"></div>
+          <div class="row" style="justify-content:space-between; font-family:var(--mono); font-size:11px; color:var(--muted);">
+            <span id="ft-cur-path" style="overflow:hidden; text-overflow:ellipsis;">.</span>
+            <button class="xs" id="ft-up-btn" onclick="goUpDir()" style="display:none;">Up</button>
+          </div>
+          <div id="file-tree">Loading workspace...</div>
+        </div>
+      </div>
+
+      <!-- TAB 2: MODEL & KV -->
+      <div id="tab-model" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <span class="label">LLM Backend</span>
+            <button class="xs" onclick="checkBackend()">Ping</button>
+          </div>
+          <select id="backend-kind" aria-label="Backend type" onchange="changeBackend()">
+            <option value="polystrata">PolyStrata</option>
+            <option value="llama.cpp">llama.cpp · llama-server</option>
+          </select>
+          <input type="text" id="api-base" value="http://127.0.0.1:8080/v1" onchange="changeBackend()">
+          <select id="model-select" onchange="saveBackendConfig()"></select>
+          <span id="slot-status" class="hint">Checking backend...</span>
+        </div>
+
+        <div class="card">
+          <details><summary style="cursor:pointer">PDF &amp; vision limits</summary>
+          <div style="display:grid;gap:7px;margin-top:12px"><label class="hint" for="limit-rendered_mib">Rendered PDF images (MiB)</label><input id="limit-rendered_mib" type="number" value="224" min="1" max="2147483647" step="1" required>
+<label class="hint" for="limit-pdf_mib">PDF input per file (MiB)</label><input id="limit-pdf_mib" type="number" value="128" min="1" max="2147483647" step="1" required>
+<label class="hint" for="limit-body_mib">STRATA_MAX_BODY_MIB</label><input id="limit-body_mib" type="number" value="256" min="1" max="2147483647" step="1" required>
+<label class="hint" for="limit-vision_tokens">vision.max_tokens per image</label><input id="limit-vision_tokens" type="number" value="512" min="1" max="2147483647" step="1" required>
+
+          <button type="button" onclick="applyLimits(this)">Apply limits</button>
+          <button type="button" onclick="resetLimits()">Fill defaults</button>
+          <div class="hint">The request includes history, text and encoded images. High limits can exhaust RAM. Restart PolyStrata after changing vision tokens. Server settings require updated local PolyStrata.</div>
+          </div></details></div>
+        <div class="card">
+          <div class="card-head">
+            <span class="label">Chat KV Cache</span>
+            <span id="kv-state-pill" class="pill">Not saved</span>
+          </div>
+          <input type="text" id="slot-file" placeholder="chat_....bin" onchange="onChatSettingChanged()" title="KV cache filename inside slot_cache">
+          <div class="row">
+            <button class="sm primary grow" id="kv-save-btn" onclick="saveChatKv()">Save KV</button>
+            <button class="sm grow" id="kv-restore-btn" onclick="restoreChatKv()">Restore KV</button>
+          </div>
+          <span id="kv-detail-hint" class="hint">Chats auto-save JSON to disk. Save KV to keep long-context prompt cache across switches.</span>
+          <label class="toggle-row" title="When sending in a chat with a matching saved KV file, restore its .bin automatically if another chat was last active">
+            <span>Auto-restore KV on send</span>
+            <input type="checkbox" id="auto-restore-kv" checked onchange="saveBackendConfig()">
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="label">Generation &amp; Context</span></div>
+          <div class="row">
+            <div class="grow">
+              <div class="hint" style="margin-bottom:3px;">Temperature</div>
+              <input type="number" id="temp" value="0.35" min="0" max="1.5" step="0.05" onchange="onChatSettingChanged()">
+            </div>
+            <div class="grow">
+              <div class="hint" style="margin-bottom:3px;">Max Steps (0 = endless)</div>
+              <input type="number" id="max-steps" value="20" min="0" max="50" onchange="saveBackendConfig()">
+            </div>
+          </div>
+          <div class="toggle-row">
+            <span>Auto-compact at</span>
+            <div class="row" style="gap:5px;">
+              <input type="number" id="auto-compact-pct" value="90" min="50" max="98" step="5" style="width:58px; padding:3px 6px;" onchange="saveBackendConfig(); renderCtxBadge(lastExactTokens, true, lastTokenMethod, lastCachedTokens);">
+              <span class="hint">%</span>
+              <input type="checkbox" id="auto-compact" checked onchange="saveBackendConfig(); renderCtxBadge(lastExactTokens, true, lastTokenMethod, lastCachedTokens);">
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="row">
+            <button class="sm grow" onclick="exportSession()">Export .json</button>
+            <button class="sm grow" onclick="document.getElementById('import-file').click()">Import .json</button>
+          </div>
+        </div>
+
+        <div class="card" id="legacy-card" style="display:none;">
+          <div class="card-head">
+            <span class="label">Legacy slot_cache Saves</span>
+            <button class="xs ghost" onclick="refreshLegacySaves()">Refresh</button>
+          </div>
+          <div id="legacy-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+      </div>
+
+      <!-- TAB 3: AGENT & SAFETY -->
+      <div id="tab-agent" class="tab-pane">
+        <div class="card">
+          <div class="card-head"><span class="label">Tool Policy</span></div>
+          <select id="approval-mode" onchange="onApprovalChanged()">
+            <option value="ask_write" selected>Ask before edits &amp; shell</option>
+            <option value="auto_edit">Auto edits, ask shell</option>
+            <option value="full_auto">Auto-approve all</option>
+          </select>
+          <div class="hint">Shell commands run with your account permissions and can affect files outside the workspace. Review them before approving.</div>
+          <label class="toggle-row" title="Allow file tools on paths outside the active workspace (outside edits still ask approval unless Auto-approve all)">
+            <span>Allow outside-workspace paths</span>
+            <input type="checkbox" id="allow-outside" onchange="onCapabilityToggle()">
+          </label>
+          <label class="toggle-row" title="Expose web_search and fetch_url tools">
+            <span>Enable web search &amp; fetch</span>
+            <input type="checkbox" id="web-enabled" onchange="onCapabilityToggle()">
+          </label>
+          <label class="toggle-row" title="Keep live steps visible and fold them when the final answer arrives.">
+            <span>Collapse completed steps</span>
+            <input type="checkbox" id="collapse-steps" checked>
+          </label>
+          <label class="toggle-row" title="Press Enter to send and Shift+Enter for newline (Ctrl+Enter always sends)">
+            <span>Enter sends message</span>
+            <input type="checkbox" id="enter-to-send" checked onchange="onEnterPrefChanged()">
+          </label>
+          <label class="toggle-row" title="Show a one-click follow-up draft after replies. Switching this may trigger a one-time prompt reload.">
+            <span>Suggest reply</span>
+            <input type="checkbox" id="auto-reply-toggle" onchange="onSuggestToggleChanged()">
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="label">System Instructions</span></div>
+          <textarea id="extra-sys" rows="6" placeholder="Per-chat instructions, e.g. Always run tests after editing..." oninput="onExtraSysInput()"></textarea>
+          <span class="hint">Saved automatically per chat.</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- FILE PREVIEW MODAL -->
+<div id="modal-backdrop" class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+  <div class="modal-card">
+    <div class="modal-head">
+      <span id="modal-title" style="font-family:var(--mono);">File Preview</span>
+      <div class="row">
+        <button class="sm primary" id="modal-inject-btn">Mention in Prompt</button>
+        <button class="sm" onclick="closeModal()">Close</button>
+      </div>
+    </div>
+    <pre id="modal-pre"></pre>
+  </div>
+</div>
+
+<!-- IMAGE LIGHTBOX MODAL -->
+<div id="img-backdrop" class="modal-backdrop" onclick="if(event.target===this) closeLightbox()">
+  <img id="img-lightbox-el" src="" alt="Preview" onclick="closeLightbox()">
+</div>
+
+<!-- DELETE CHAT MODAL -->
+<div id="del-backdrop" class="modal-backdrop" onclick="if(event.target===this) closeDeleteModal()">
+  <div class="modal-card compact">
+    <div class="modal-head">
+      <span>Delete Chat</span>
+      <button class="xs ghost" onclick="closeDeleteModal()">Close</button>
+    </div>
+    <div style="padding:14px 15px; display:flex; flex-direction:column; gap:12px;">
+      <div id="del-chat-msg" style="font-size:13px; color:var(--text-2); line-height:1.5;"></div>
+      <label id="del-kv-row" class="toggle-row" style="display:none; background:var(--surface); padding:8px 10px; border-radius:8px; border:1px solid var(--border);">
+        <span id="del-kv-label" style="font-size:12px;">Also delete its saved KV cache file</span>
+        <input type="checkbox" id="del-kv-check">
+      </label>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="sm" onclick="closeDeleteModal()">Cancel</button>
+        <button class="sm danger" id="del-confirm-btn">Delete</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="ui-warning" role="alert" hidden style="position:fixed;top:10px;left:5%;right:5%;z-index:99999;background:#472800;color:#fff4d4;padding:14px;border:1px solid #ffc06d;border-radius:8px"></div>
+<script src="/components.js"></script>
+<script src="/pdf.js"></script>
+<script src="/core.js"></script>
+<script>
+if (!window.LocalAgent || typeof initApp !== "function" || typeof makeToolResultCard !== "function") {
+  const box = document.getElementById("ui-warning");
+  box.hidden = false;
+  box.textContent = "Local Agent UI files are missing or outdated. Extract the complete update, restart Local Agent and refresh.";
+}
+</script>
+</body>
+</html>

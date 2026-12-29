@@ -1,0 +1,9 @@
+numpy
+jinja2
+regex
+pyyaml
+tqdm
+requests
+pillow
+psutil
+colorama

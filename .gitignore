@@ -1,0 +1,25 @@
+# Keep installation state and local projects out of source control.
+/.companion-env/
+/runtime/
+/models/
+/companion-configs/
+/slot_cache/
+/pin_cache/
+/model_path.txt
+/local-agent/chats/
+/local-agent/custom/
+/local-agent/agent_config.json
+/local-agent/agent_portable.json
+/local-agent/.venv/
+/Vision-results-*/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+*.part
+*.bak
+*.gguf
+*.safetensors
+*.zip
+.env
+.env.*

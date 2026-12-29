@@ -1,0 +1,126 @@
+POLYSTRATA COMPANION KIT v1.0.0
+Windows x64  /  Qwen4 35B A3B  /  Local Agent Studio
+
+FIRST START
+
+1. Extract the entire ZIP. It contains its own PolyStrata-Companion-Kit folder.
+   Open that folder. You can move it to an SSD before the first launch.
+   Allow 45 GB free. Never launch the BAT from inside the ZIP.
+   Keep the folder intact. Choose a fresh location if it already exists.
+   New projects start in %USERPROFILE%\PolyStrata Projects\Default.
+   Choose a different project in Files. Shell commands have your account's
+   permissions, including access outside the project. Review each command.
+2. Run Start_PolyStrata.bat. If both vendors are available, choose one.
+   Windows checks the display driver first. NVIDIA needs R580 or newer.
+   Approve a Windows Update driver if offered. Save your work first.
+   For an RX 7600, install AMD Software Adrenalin Edition if the driver is
+   missing. https://www.amd.com/en/support/download/drivers.html
+   If Windows needs a restart, restart and run the same BAT again.
+   The launcher checks 64-bit Python 3.10 to 3.12 with pip and venv. If
+   missing it offers signed Python 3.12.10 from python.org for this user.
+   --check-only checks the driver and Python without downloading anything.
+3. The launcher checks RAM and gets only the selected runtime from the
+   PolyStrata v0.2.20-poly.16 release. CUDA 13 plus NVIDIA cuBLAS needs a
+   522 MB download. AMD HIP RDNA3 needs 220 MB with bundled ROCm libraries.
+   No separate CUDA toolkit or HIP SDK is required. Verified runtime ZIPs
+   are removed after setup. Run the same BAT to reuse the installed runtime.
+   On AMD, HIP checks the device and VRAM before the model download.
+   Missing Python packages are installed into .companion-env via pip.
+   The launcher checks model_path.txt, the kit folder, its models folder,
+   default LM Studio folders and Downloads for existing weights.
+4. If needed, press Enter to scan for individual shards. You can also drag
+   either GGUF or a folder into the window. To add another folder, decline
+   the first plan and drag the next folder. Review the sizes and type Y.
+   The scan checks up to three subfolders deep, including Qwen4 snapshots
+   in the Hugging Face cache. An original Qwen4-35B-A3B-ngram-Q8_0.gguf or
+   another quant's matching second shard can be reused after SHA-256 checks.
+   On the same drive, a hard link gives it the required name without taking
+   another 21.76 GB. Both names share data, so avoid editing either file.
+   Across drives setup copies the file locally. Original names stay intact.
+   Select a context. Use the same BAT next time. To override model_path.txt,
+   pass --model with your first GGUF path.
+
+   Weights are separate. Downloads go into models under the kit folder.
+   4 GB profiles use IQ2_S (35.15 GB total). Larger profiles use IQ3_XXS
+   (37.30 GB total). Leave extra SSD space for Windows and runtime caches.
+   Rerun after interruption to resume. Downloaded files are checked against
+   pinned SHA-256 hashes. Local discovery checks names, sizes and GGUF headers.
+   Both profiles use SC117 shard 1 and the original ISTA-DASLab Q8_0 ngram
+   for shard 2. The installer names shard 2 to match automatically.
+   https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF
+   https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/tree/main/ngram
+   CPU elastic image vision is automatic on both NVIDIA and AMD RX 7600: every
+   launch checks for mmproj-Qwen4-35B-A3B-BF16.gguf (0.90 GB, SHA-256 verified),
+   reusing a local copy if present or downloading it from ISTA-DASLab as needed.
+5. Local Agent opens at http://127.0.0.1:8780/ after the server is ready.
+   Set Workspace Root to your own project folder and review proposed edits
+   and commands. For MATLAB, install MATLAB separately and put it on PATH.
+   Keep the console open. Press Ctrl+C in it to stop both local services.
+
+AUTOMATIC PROFILES
+
+GPU                         VRAM / RAM     Context choices
+GTX 1650                      4 / 16 GB     256K  512K  96K
+RTX 3050                      4 / 16 GB     256K  512K
+RTX 20/30/40                  8 / 16 GB     256K  512K  [768K]  1M
+RTX 20/30/40                 16 / 32 GB     256K  512K  [768K]  1M
+RTX 5060 Ti                  16 / 32 GB     256K  512K  1M
+
+RX 7600                       8 / 32 GB     256K  512K  768K  1M
+
+The launcher picks the largest matching profile within hardware limits.
+The 8 GB RTX 3050 uses the 8 GB profile. Other RTX 50 GPUs are unsupported.
+
+768K appears on RTX 20 series and RX 7600. Choose option 3 for 786,432 tokens or
+option 4 for 1M. On RTX 30 and 40 series the third option remains 1M.
+For long Kazakhstan Tax Code documents and 1C exports, try 512K first.
+Move to 768K when the text needs it. Leave room for the reply and tool output.
+
+256K is the default. Start there, especially with 16 GB of system RAM.
+1M means a configured limit of 1,048,576 tokens. Model support, available RAM,
+Windows memory pressure and driver limits affect whether it runs well.
+If startup fails for memory reasons or the PC begins paging, pick a smaller
+context.
+
+KV AND MEMORY SETTINGS
+
+Both 4 GB profiles, RTX 20 series, RX 7600 and RTX 5060 Ti use Q8_0 KV.
+RTX 30/40 profiles with at least 8 GB VRAM use NVFP4 KV.
+The launcher prints the GPU capability and chosen format before loading.
+GPU capability reference https://developer.nvidia.com/cuda/gpus
+Engine option reference — run strata-poly.exe --help in this folder.
+
+Estimated pinned system RAM for KV alone on this Qwen4 model
+
+Format        256K          512K          768K          1M
+Q8_0          2.66 GiB      5.31 GiB      7.97 GiB      10.63 GiB
+NVFP4         1.41 GiB      2.81 GiB         -           5.63 GiB
+
+Budget this RAM from model load. Allow extra for Windows, model weights,
+the server and working buffers. On a 16 GB system 768K or 1M may fail to
+load. Start with 256K. For 1M, 32 GB RAM is preferable. Long prompts can
+also push GPU memory higher before the engine switches to block caching.
+These are estimates for the KV data, not measured 1M peak usage.
+
+All profiles use --kv-block-cache 1024, --kv-block-stage-above 0 and
+reasoning_loop_recovery "wrap". The launcher regenerates its own files in
+companion-configs. Existing standalone user presets are left alone.
+
+Profile            CPU threads      VRAM reserve in MiB, in menu order
+GTX 1650                 4             512 / 640 / 512
+RTX 3050 4 GB            6             512 / 640
+RTX 8 GB                 6             512 / 640 / [768] / 896
+RTX 16 GB                8            1024 / 1280 / [1408] / 1536
+RTX 5060 Ti 16 GB        8            1024 / 1280 / 1536
+RX 7600                  8             512 / 640 / 768 / 896
+Bracketed reserves are for 768K on RTX 20 series only. These are starting values.
+
+The API is local at http://127.0.0.1:8080/v1 and uses no API key. Keep it
+on loopback. Close any previous services on ports 8080 and 8780 first.
+For a preset shortcut, pass 256k, 512k, 768k, 1m or 96k when offered, e.g.
+Start_PolyStrata.bat 768k
+
+Use --config-only to generate the presets without starting either service.
+Use --no-browser to run both services without opening a browser.
+
+Save KV + JSON writes matching .bin and .json files in slot_cache. Use a distinct slot name per workspace. The launcher offers the latest save for this project. Saved files may include private messages, tool results and images. Keep them private.
