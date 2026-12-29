@@ -59,13 +59,32 @@ with tempfile.TemporaryDirectory() as td:
             assert select()==(exe,True) and exe.read_bytes()==b'rev'
         assert select()==(exe,True)
         assert select(stock=True)==(orig,False) and orig.read_bytes()==b'old'
+    # Upgrading runtimes preserves a previous explicit decline without a second prompt.
+    current=runtime.directory(base,'cuda')
+    current.mkdir()
+    with patch.object(h,'official',return_value=orig),patch('builtins.input',side_effect=AssertionError):
+        assert h.select(base,current,'cuda',gtx)==(orig,False)
     print('PASS hardware selection, decline, helper, corruption, rollback, offline reuse and revisions')
 
     la.CHATS_DIR=base
     handler=object.__new__(la.AgentHandler)
     m=[dict(role='user',content='test'),dict(role='assistant',think='private reasoning',content='first')]
     with patch.object(handler,'_count_exact_tokens',return_value=(250,True,'test')),patch.object(la.requests,'post') as post:
-        post.return_value.json.return_value={'choices':[{'message':{'content':'summary'}}]}
+        post.return_value.__enter__.return_value.json.return_value={'choices':[{'message':{'content':'summary'}}]}
+        response=post.return_value.__enter__.return_value
+        response.headers={"Content-Type":"text/event-stream"}
+        events=[]
+        response.iter_lines.return_value=['data: {"prompt_progress":{"processed":50,"total":100}}',
+            'data: {"choices":[{"delta":{"content":"summary"}}]}','data: [DONE]']
+        result=handler._run_compaction('local','model','workspace','',m,progress=events.append)
+        assert [e['phase'] for e in events]==['counting','reading','reading','writing','writing','checking']
+        assert events[2]['done']==50 and events[3]['chars']==7 and result['summary']=='summary'
+        response.iter_lines.return_value=response.iter_lines.return_value[:-1]
+        try: handler._run_compaction('local','model','workspace','',m,progress=events.append)
+        except RuntimeError as err: assert 'ended early' in str(err)
+        else: raise AssertionError('Incomplete summary accepted')
+        response.iter_lines.return_value.append("data: [DONE]")
+        print('PASS streamed progress and early disconnect')
         def compact(msgs): return handler._run_compaction('local','model','workspace','',msgs)['messages']
         a=compact(m)
         b=compact(a+[dict(role='user',content='again')])

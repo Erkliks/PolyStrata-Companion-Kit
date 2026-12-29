@@ -9,10 +9,10 @@ from pathlib import Path
 import runtime
 import weights
 
-SOURCE = "https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.0/"
+SOURCE = "https://github.com/Erkliks/PolyStrata/releases/download/v0.2.20-poly.18-kit.1/"
 STOCK = {
-    "cuda": "ad809f2d0d96388dd77fdbe2806e0a2738f46d90d5c9a6125ebc291b6c771244",
-    "hip": "0b5b5c51f259c96a1fd3eaf16c45e7cc17faa0d69809443d040eaa980e61d2eb",
+    "cuda": "6595dc89db59d0daa4c6f1111c08a696052603e447f96d9b4de20a4016d453d7",
+    "hip": "97b394b7376f435b545aed17de9e9729c735ef65d9ca359946b8d8eae297c983",
 }
 BUILDS = (
     (75, r"GTX\s*1650\b", "dp4a"),
@@ -76,14 +76,14 @@ def engine_update(root, folder, name, pinned):
     """Offer optional -r2, -r3, ... assets on this exact release, including between kit releases."""
     import updater
     current = dict(pinned, revision=1, asset=name)
-    receipt = folder / (name + ".v1.2.0.json")
+    receipt = folder / (name + ".v1.2.1.json")
     if receipt.is_file():
         saved = json.loads(receipt.read_bytes())
         if saved["asset"] == f"{name[:-4]}-r{int(saved['revision'])}.exe" and saved["revision"] > 1:
             current = saved
     if not (root/updater.STATE/"skip-checks").exists():
         try:
-            url = updater.LATEST.removesuffix("latest") + "tags/v1.2.0"
+            url = "https://api.github.com/repos/Erkliks/PolyStrata/releases/tags/v0.2.20-poly.18-kit.1"
             release = json.loads(updater.fetch(url, 1<<20, 4))
             newer = current
             for item in release["assets"]:
@@ -106,6 +106,10 @@ def select(root, folder, kind, card, ask=False, stock=False):
     meta = json.loads((root/"profiles/hardware-assets.json").read_bytes())[name]
     state = folder / (name + ".choice")
     choice = state.read_text("utf8").strip() if state.is_file() else ""
+    if not state.exists() and folder == runtime.directory(root, kind):
+        prior = root / "runtime" / (kind + "-poly16") / state.name
+        if prior.is_file() and not prior.is_symlink():
+            choice = prior.read_text("utf8").strip()
     if stock:
         choice = "stock"
     elif ask or choice not in ("custom", "stock"):

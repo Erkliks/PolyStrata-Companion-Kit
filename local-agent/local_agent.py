@@ -2199,7 +2199,12 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         allow_outside: bool = False,
         web_enabled: bool = False,
         max_ctx: int = 262144,
+        progress=None,
     ) -> dict:
+        def report(phase, **fields):
+            if progress:
+                progress(dict(type="compact_progress", phase=phase, **fields))
+        report("counting")
         tok_before, exact_before, _ = self._count_exact_tokens(
             api_base, model, workspace, extra_sys, history,
             include_tools=True, allow_outside=allow_outside, web_enabled=web_enabled,
@@ -2290,20 +2295,57 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
             payload.pop("reasoning_effort", None)
             payload.pop("reasoning_budget", None)
         summary = ""
-        for part in parts:
+        if progress:
+            payload.update(stream=True, return_progress=True)
+        for index, part in enumerate(parts, 1):
+            info = dict(part=index, parts=len(parts))
+            report("reading", **info)
             previous = ("Previous handoff (merge this with the following transcript):\n" + summary + "\n") if summary else ""
             payload["messages"][1]["content"] = compact_user.removesuffix(transcript) + previous + part
-            resp = requests.post(f"{api_base}/chat/completions", json=payload, timeout=(15, 1800))
-            resp.encoding = "utf-8"
-            if not resp.ok:
-                raise RuntimeError(f"Compaction LLM error HTTP {resp.status_code}: {resp.text[:500]}")
-            data = resp.json()
-            summary = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            with requests.post(f"{api_base}/chat/completions", json=payload, stream=bool(progress),
+                               timeout=(15, 1800)) as resp:
+                resp.encoding = "utf-8"
+                if not resp.ok:
+                    raise RuntimeError(f"Compaction LLM error HTTP {resp.status_code}: {resp.text[:500]}")
+                if not progress or "application/json" in resp.headers.get("Content-Type",""):
+                    data = resp.json()
+                    summary = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                else:
+                    chunks, size, last, finished = [], 0, 0, False
+                    for line in resp.iter_lines(chunk_size=1, decode_unicode=True):
+                        if not line.startswith("data:"):
+                            continue
+                        value = line[5:].strip()
+                        if value == "[DONE]":
+                            finished = True
+                            break
+                        event = json.loads(value)
+                        if event.get("error"):
+                            raise RuntimeError(str(event["error"])[:500])
+                        pp = event.get("prompt_progress") or {}
+                        choice = (event.get("choices") or [{}])[0]
+                        finished |= bool(choice.get("finish_reason"))
+                        delta = (choice.get("delta") or {}).get("content")
+                        if delta:
+                            chunks.append(delta)
+                            size += len(delta)
+                        now = time.monotonic()
+                        if (now - last >= .25 or (delta and len(chunks) == 1)) and (delta or pp):
+                            if size:
+                                report("writing", chars=size, **info)
+                            else:
+                                report("reading", done=pp.get("processed"), total=pp.get("total"), **info)
+                            last = now
+                    if not finished:
+                        raise RuntimeError("Summary stream ended early. History was preserved.")
+                    summary = "".join(chunks)
+                    report("writing", chars=size, **info)
             summary = re.sub(r"<think>[\s\S]*?</think>", "", summary).strip()
             summary = re.sub(r"<\|channel>[\s\S]*?<channel\|>", "", summary).strip()
             if not summary:
                 raise RuntimeError("Model returned an empty compaction summary.")
 
+        report("checking")
         before_label = f"{tok_before:,} tok" if exact_before else f"~{tok_before:,} tok"
         # Keep previous checkpoints flat. Only active messages enter a model request.
         checkpoints = list(history[0].get("checkpoints") or [])
@@ -2364,10 +2406,14 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
 
         live_max_ctx = int(req.get("max_ctx") or 0) or self._detect_live_max_ctx(api_base, cfg["max_ctx"])
         chat_id = str(req.get("chat_id") or "").strip()
+        live = req.get("stream") is True
+        if live:
+            self._begin_events()
         try:
             result = self._run_compaction(
                 api_base, model, workspace, extra_sys, history,
                 allow_outside=allow_outside, web_enabled=web_enabled, max_ctx=live_max_ctx,
+                progress=self._emit_sse if live else None,
             )
             if chat_id:
                 with CHAT_LOCK:
@@ -2379,9 +2425,23 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                 global LAST_SLOT_CHAT_ID
                 with STATE_LOCK:
                     LAST_SLOT_CHAT_ID = None
-            self._send_json(200, result)
+            if live:
+                self._emit_sse(dict(type="compact_result", result=result))
+            else:
+                self._send_json(200, result)
         except Exception as e:
-            self._send_json(502, {"error": f"Compaction request failed: {e}"})
+            error = {"error": f"Compaction request failed: {e}"}
+            if live:
+                self._emit_sse(error)
+            else:
+                self._send_json(502, error)
+        finally:
+            if live:
+                try:
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                except OSError:
+                    pass
 
     def _write_chunk(self, payload: bytes) -> bool:
         try:
@@ -2398,7 +2458,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         payload = ("data: " + json.dumps(event_obj, ensure_ascii=False) + "\n\n").encode("utf-8")
         return self._write_chunk(payload)
 
-    def _stream_agent_run(self, run: AgentRun, start_idx: int = 0) -> None:
+    def _begin_events(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -2407,6 +2467,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
 
+    def _stream_agent_run(self, run: AgentRun, start_idx: int = 0) -> None:
+        self._begin_events()
         idx = max(0, start_idx)
         while True:
             batch = []
@@ -2653,6 +2715,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                                 c_res = self._run_compaction(
                                     api_base, model, workspace, extra_sys, to_compact,
                                     allow_outside=allow_outside, web_enabled=web_enabled, max_ctx=live_max_ctx,
+                                    progress=lambda ev: run.emit(dict(ev, step=step)),
                                 )
                                 if cancel_evt.is_set():
                                     break
@@ -2746,7 +2809,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                         old = working_history[:-1] if tail else working_history
                         run.emit({"type":"note", "message":"Context full. Compacting before one inference retry."})
                         reduced = self._run_compaction(api_base, model, workspace, extra_sys, old,
-                            allow_outside=allow_outside, web_enabled=web_enabled, max_ctx=live_max_ctx)
+                            allow_outside=allow_outside, web_enabled=web_enabled, max_ctx=live_max_ctx,
+                            progress=lambda ev: run.emit(dict(ev, step=step)))
                         if cancel_evt.is_set():
                             break
                         working_history = reduced["messages"] + (tail or [{"role":"user","content":"Continue the current task."}])

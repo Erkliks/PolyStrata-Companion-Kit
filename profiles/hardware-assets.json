@@ -1,26 +1,26 @@
 {
   "strata-poly-dp4a.exe": {
-    "bytes": 136980992,
-    "sha256": "08d151586097079ba4040a8ad9f0cabecf5260f0d65bdc0d0f97add6709c5318"
-  },
-  "strata-poly-gfx1102.exe": {
-    "bytes": 38380032,
-    "sha256": "f91fee0dcd5314dc5c04cd9776d97dd2d701eece2ee305583343300d90191a08"
+    "bytes": 142097920,
+    "sha256": "1b7c5ea047fdae3973e14e296fa9cef2f38b0413716594e3d3e6762d86284c38"
   },
   "strata-poly-rtx20-sm75.exe": {
-    "bytes": 84606976,
-    "sha256": "6b324bbdd7ed1760778fd9715ce4a24d79393b95fa1122a2a79cf3d59bdd8259"
-  },
-  "strata-poly-rtx40-sm89.exe": {
-    "bytes": 93393920,
-    "sha256": "f0277b715fe6e0f40863db042077388d7be601eaba9e5a1dc13a280f383fd1e6"
-  },
-  "strata-poly-rtx50-sm120.exe": {
-    "bytes": 106295296,
-    "sha256": "2c81fcfb28273976d7a9d030cdb8b5d4d8656e472011a5dcb2dea92bd535b28f"
+    "bytes": 89984512,
+    "sha256": "5ef18b02dfc9a150b93584c11652e3521f5fe2c052921b4e02292e3fcfe4587f"
   },
   "strata-poly-sm86.exe": {
-    "bytes": 93666816,
-    "sha256": "beff9b7504ae0e27f208e699606b9522dd41b6270f616c07f905f857cff888f8"
+    "bytes": 99540992,
+    "sha256": "b0c44ffff9b13e541f6882b233f0d5f768b911f16518cd93c47e23cd2a28765c"
+  },
+  "strata-poly-rtx40-sm89.exe": {
+    "bytes": 99567616,
+    "sha256": "fe3ad67a6a6c7fe689ae68869ccddea0e8c3c3f034324977e5b8aced7bcbbc28"
+  },
+  "strata-poly-rtx50-sm120.exe": {
+    "bytes": 115836416,
+    "sha256": "0ef8d5f4bb6c06be3fbca2d558af7a25583baa42990d88078c953df628a50baa"
+  },
+  "strata-poly-gfx1102.exe": {
+    "bytes": 110265856,
+    "sha256": "e240b30fee9e0354d6425a50d38ff4613fc7d1359561dd2f0b44c4ae34f13de9"
   }
 }

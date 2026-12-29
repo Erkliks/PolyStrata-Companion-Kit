@@ -1312,6 +1312,41 @@ async function refreshTokenCount(draft = null) {
   }
 }
 
+function compactStatus(ev) {
+  const part = ev.parts > 1 ? ' ' + ev.part + '/' + ev.parts : '';
+  let detail = 'Counting tokens';
+  if (ev.phase === 'reading') {
+    detail = ev.total > 0 && ev.done != null
+      ? 'Reading ' + Math.min(100, Math.floor(100 * ev.done / ev.total)) + '%'
+      : 'Reading history';
+  } else if (ev.phase === 'writing') {
+    detail = 'Summary ' + ev.chars.toLocaleString() + ' chars';
+  } else if (ev.phase === 'checking') detail = 'Checking summary';
+  return 'Compacting' + part + ' · ' + detail;
+}
+
+async function readCompactResponse(res, badge) {
+  if (!res.headers.get('content-type')?.includes('text/event-stream')) return res.json();
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '', result;
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    buffer += value;
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const event = JSON.parse(line.slice(5));
+      if (event.error) throw new Error(event.error);
+      if (event.type === 'compact_progress') badge.textContent = compactStatus(event);
+      if (event.type === 'compact_result') result = event.result;
+    }
+  }
+  if (!result) throw new Error('Compact stream interrupted. Reload to check the saved chat.');
+  return result;
+}
+
 async function compactChat() {
   if (activeRunId || !currentChatId) return;
   if (historyMessages.length < 2) { showToast("Send at least one turn before compacting."); return; }
@@ -1331,7 +1366,7 @@ async function compactChat() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        chat_id: currentChatId,
+        stream: true, chat_id: currentChatId,
         api_base: document.getElementById("api-base").value.trim(),
         model: document.getElementById("model-select").value,
         extra_sys: document.getElementById("extra-sys").value,
@@ -1341,7 +1376,7 @@ async function compactChat() {
         messages: historyMessages,
       }),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await readCompactResponse(res, speedBadge);
     if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
     historyMessages = data.messages;
     lastCachedTokens = null;
@@ -1805,6 +1840,10 @@ async function attachToRun(runId, chatId) {
           else chat.appendChild(div);
           lastCachedTokens = ev.tokens || null;
           scrollBottom();
+        } else if (ev.type === "compact_progress") {
+          speedBadge.textContent = compactStatus(ev);
+          const hint = liveToolCards["__autocompact_" + ev.step]?.querySelector(".hint");
+          if (hint) hint.textContent = speedBadge.textContent;
         } else if (ev.type === "auto_compact_start") {
           speedBadge.textContent = `Auto-compacting (${ev.pct}%)...`;
           speedBadge.className = "pill warn";

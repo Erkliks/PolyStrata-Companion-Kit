@@ -1,4 +1,4 @@
-POLYSTRATA COMPANION KIT v1.2.0
+POLYSTRATA COMPANION KIT v1.2.1
 Windows x64  /  Qwen4 35B A3B  /  Local Agent Studio
 
 UPDATES
@@ -34,7 +34,7 @@ FIRST START
    missing it offers signed Python 3.12.10 from python.org for this user.
    --check-only checks the driver and Python without downloading anything.
 3. The launcher checks RAM and gets only the selected runtime from the
-   PolyStrata v0.2.20-poly.16 release. CUDA 13 plus NVIDIA cuBLAS needs a
+   PolyStrata v0.2.20-poly.18 release. CUDA 13 plus NVIDIA cuBLAS needs a
    522 MB download. AMD HIP RDNA3 needs 220 MB with bundled ROCm libraries.
    No separate CUDA toolkit or HIP SDK is required. Verified runtime ZIPs
    are removed after setup. Run the same BAT to reuse the installed runtime.

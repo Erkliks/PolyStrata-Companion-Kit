@@ -2,7 +2,7 @@
 
 This independent distribution includes modified PolyStrata components from [v0.2.20-poly.16](https://github.com/simplexai-labs/PolyStrata/tree/v0.2.20-poly.16). Changes include local vision preferences, progress messages, reasoning-aware counting and console timestamps.
 
-Optional executable assets use the [custom hardware source](https://github.com/Erkliks/PolyStrata/tree/2f87c51671682df1e887f1434724e72ccac296fe), based on upstream fceeef8f1690585e328ec9bfbfb4643c7b6b27b1. They include staged KV fixes and hardware-specific kernels. Local diagnostic build paths were normalized for distribution. Keep the included license notices with the binaries.
+Optional executable assets use the [custom hardware source](https://github.com/Erkliks/PolyStrata/tree/v0.2.20-poly.18-kit.1), based on upstream 1d358f5cc985e559ff9ec0517c23836cb659e4a5. They include staged KV fixes and hardware-specific kernels. Local diagnostic build paths were normalized for distribution. Keep the included license notices with the binaries.
 
 - PolyStrata and Strata — [MIT notice](licenses/PolyStrata-LICENSE.txt).
 - ggml — [MIT notice](licenses/ggml-LICENSE.txt).

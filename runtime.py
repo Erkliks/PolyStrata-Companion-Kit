@@ -1,16 +1,16 @@
-"""Windows runtime installer for PolyStrata v0.2.20-poly.16."""
+"""Windows runtime installer for PolyStrata v0.2.20-poly.18."""
 import ctypes, json, os, re, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
 import weights
 
-BASE="https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.16/strata-poly-windows-x64-"
-CUDA=("cuda-engine",BASE+"5b8b827ef8390f97.zip",121854879,"0c88edbc21f0799761a8595c37563d5f97d3b65fa5aa2673dd0377ed8925df5e")
+BASE="https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.18/strata-poly-windows-x64-"
+CUDA=("cuda-engine",BASE+"932700327a247a50.zip",141403554,"963bcf47bf0670d9e422ac0569669d0fc5ae93736b1619c52b5009f5e760e701")
 BLAS=("cublas","https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.0.0.19-archive.zip",399809469,"c8fb12715b9639f51983315cc4b195e272128c675aa3766b13c4f470b892e6c8")
-HIP=("hip-rdna3",BASE+"hip-rdna3-9116f14677184588.zip",220497912,"2ed428f472620129e2b4f669ec927ef91a2f55c925e09fa2ffd903832916b2f8")
+HIP=("hip-rdna3",BASE+"hip-rdna3-7519242a8142cce4.zip",241197123,"6020ffbfe86b70b451b4585bbda4529e6cdf39af31d6c9038a5caaa81b3e518e")
 PACKAGES={"hip":[HIP],"cuda":[CUDA,BLAS]}
 DLLS=["cublas64_13.dll","cublasLt64_13.dll","nvblas64_13.dll"]
 def directory(root,kind):
-    return root/"runtime"/(kind+"-poly16")
+    return root/"runtime"/(kind+"-poly18")
 
 def validate(folder,kind):
     meta=json.loads((folder/"BUILD.json").read_text("utf8"))
