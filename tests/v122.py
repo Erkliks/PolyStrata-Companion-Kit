@@ -55,7 +55,10 @@ for sm,name in [(61,'GTX 1050 Ti'),(75,'GTX 1660 SUPER'),(75,'RTX 2060'),(86,'RT
             assert (p.kv=='nvfp4')==(sm in (86,89))
             assert 1<=len(p.menu)<=4
             if gb>=12 or gb>=8 and ram>=12:assert min(c.CONTEXT[n] for n in p.menu)>=262144
-            assert h.variant(card) in json.loads((c.ROOT/'profiles/hardware-assets.json').read_bytes())
+            if p.series in ('Pascal','GTX 16'):
+                assert h.variant(card) in json.loads((c.ROOT/'profiles/hardware-assets.json').read_bytes())
+            else:
+                assert h.variant(card) is None and p.kind in h.STOCK
             assert p.kind in runtime.PACKAGES
             for key,config in c.configs(p,card,Path(p.quant+'.gguf')).items():
                 a=config['args']

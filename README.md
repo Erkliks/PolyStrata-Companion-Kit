@@ -1,8 +1,14 @@
-# PolyStrata Companion Kit v1.2.3
+# PolyStrata Companion Kit v1.2.4
 
-Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.3 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.3/PolyStrata-Companion-Kit-v1.2.3.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.4 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.4/PolyStrata-Companion-Kit-v1.2.4.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
 
-## New in 1.2.3
+## New in 1.2.4
+
+The launcher checks the latest stable upstream Windows release and verifies its archive digest, layout and startup before selecting a newer runtime. It falls back to the last verified installation or poly.19 when the release is unavailable or incompatible. Disabling update checks skips discovery. Existing runtime folders remain available.
+
+GTX 16 owners can decline the optional DP4A build. Our earlier GTX 1650 test measured about twice the prompt throughput on a 2K prompt. The 1.5–4× range is an estimate, with the upper end unverified in a matched test. One GTX 1650 user reports 100-130 pp/s on long text prompts. Image processing, file reads and writing can be slower. Pascal requires a separate compatibility build.
+
+## Chat improvements in 1.2.3
 
 Local Agent opens the latest 20 turns. Scroll up for earlier turns in groups of 20, or use **Jump to latest** to return. Expanding completed steps and previous conversations loads their details. Images load near the viewport. New replies keep earlier cards in place.
 
@@ -28,9 +34,9 @@ These are proposed capacity tiers. Small GPUs, low-RAM machines and the largest 
 
 ## Windows engines
 
-The [nine community builds](https://github.com/Erkliks/PolyStrata/releases/tag/v0.2.20-poly.18-kit.1) are opt-in. The launcher checks the selected binary against profiles/hardware-assets.json. GTX 16 uses the custom DP4A path only after opting in.
+RTX 20–50 and RDNA 2–4 use the official engines automatically, including both staged KV fixes. Only the two GTX exceptions from the [community builds](https://github.com/Erkliks/PolyStrata/releases/tag/v0.2.20-poly.18-gtx.1) are opt-in. The launcher checks the selected binary against profiles/hardware-assets.json. GTX 16 uses the custom DP4A path only after opting in.
 
-Pascal SM61 requires the experimental community engine with CUDA 12.9. Declining stops before downloading the runtime or model. Other supported GPUs can use the official engine by pressing Enter or N, or by running **Start_PolyStrata.bat --stock**. Failed community downloads and startup checks fall back to stock when available.
+Pascal SM61 requires the experimental community engine with CUDA 12.9. Declining stops before downloading the runtime or model. GTX 16 users can choose the official engine by pressing Enter or N, or by running **Start_PolyStrata.bat --stock**. Failed community downloads and startup checks fall back to stock when available.
 
 Run **Enable_Custom_Engine.bat** with the services stopped to reconsider. The helper removes itself after successful installation. Relaunch **Start_PolyStrata.bat**.
 
@@ -48,7 +54,7 @@ From v1.1.0 onward, accept the update when the launcher offers it. Close any run
 
 Normal startup checks GitHub's latest stable kit release. GitHub receives a standard HTTPS request. Enter skips, D disables future checks, and Y downloads the ZIP. A failed network check continues startup. For a manual check, run `python -I updater.py` in the installation. Running the manual check when up to date offers to re-enable checks. Git checkouts use Git instead.
 
-This release pins PolyStrata v0.2.20-poly.18. Upstream engine releases do not change this pin. GitHub's release SHA-256 and the included file manifest are checked before installation. Trust depends on the GitHub repository and maintainers. Changed files are backed up in .kit-updates. Failed file replacements trigger rollback. If power is lost, run `python -I updater.py` to recover before launching. The updater does not erase backups or reinstall an older release after a runtime failure.
+The official fallback is v0.2.20-poly.19. The Pascal and optional GTX 16 builds remain on poly.18. GitHub's release SHA-256 and the included file manifest are checked before installation. Trust depends on the GitHub repository and maintainers. Changed files are backed up in .kit-updates. Failed file replacements trigger rollback. If power is lost, run `python -I updater.py` to recover before launching. The updater does not erase backups or reinstall an older release after a runtime failure.
 
 ## Your data
 

@@ -19,10 +19,16 @@ with tempfile.TemporaryDirectory() as td:
     (base/'profiles/hardware-assets.json').write_text(json.dumps(variants))
     def card(label,sm):return ('0',label,4096,sm)
     gtx=card("GeForce GTX 1650",75)
-    for label,sm,expected in [('GTX 1650',75,'dp4a'),('RTX 2080 Ti',75,'rtx20-sm75'),
-             ('RTX 3050',86,'sm86'),('RTX 4090',89,'rtx40-sm89'),('RTX 5060 Ti',120,'rtx50-sm120'),
-             ('Radeon RX 7600','gfx1102','gfx1102')]:
-        assert h.variant(card(label,sm))=='strata-poly-'+expected+'.exe'
+    assert h.variant(gtx)=="strata-poly-dp4a.exe"
+    assert h.variant(card("GTX 1080",61))=="strata-poly-experimental-sm61.exe"
+    for label,sm,kind in [("RTX 2080 Ti",75,"cuda"),("RTX 3050",86,"cuda"),("RTX 4090",89,"cuda"),
+                          ("RTX 5060 Ti",120,"cuda"),("RX 6600","gfx1032","hip2"),
+                          ("RX 7600","gfx1102","hip"),("RX 9070","gfx1201","hip4")]:
+        gpu=card(label,sm)
+        assert not h.variant(gpu)
+        with patch.object(h,"official",return_value=folder/"strata-poly.exe") as stock:
+            assert h.select(base,folder,kind,gpu,ask=True)==(folder/"strata-poly.exe",False)
+            stock.assert_called_once_with(folder,kind)
     for label,sm in [('GTX 1080',75),('RTX 3050',75),('RX 470','gfx803'),('Tesla T4',75)]:
         assert not h.variant(card(label,sm))
     orig=folder/'strata-poly.exe'

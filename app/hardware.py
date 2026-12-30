@@ -9,19 +9,23 @@ from pathlib import Path
 import runtime
 import weights
 
-SOURCE = "https://github.com/Erkliks/PolyStrata/releases/download/v0.2.20-poly.18-kit.1/"
+SOURCE = "https://github.com/Erkliks/PolyStrata/releases/download/v0.2.20-poly.18-gtx.1/"
 STOCK = {
-    "cuda": "6595dc89db59d0daa4c6f1111c08a696052603e447f96d9b4de20a4016d453d7",
-    "hip": "97b394b7376f435b545aed17de9e9729c735ef65d9ca359946b8d8eae297c983",
+    "cuda": "3061a1d55b59005f528ada852ad8261d07b084194230967b5f6b733d0c94ad83",
+    "hip2": "ded7e35dfe3ec7925d0531a095ea2f3f7f02d9b72638e0f0482e26b6f609fee8",
+    "hip": "2c57e58f997c950ff2251ad6513b31528da18a78a437574a9288baf7de23c392",
+    "hip4": "6d00020a76d3721acf5f9443ef3f15a6693637e2eb1ced5f71849f58d703b80d"
 }
-STOCK.update({'hip2': '5432e643572ce537da3f094b304943df2c6eab56713da322bc12666b7a9d0686', 'hip4': '7f338ab8fceff2ae838de04e86e24ea81f2c29c936b7b25c83cacd4edf5ca3c2'})
 HELPER = "Enable_Custom_Engine.bat"
 BAT = b'@echo off\r\nsetlocal DisableDelayedExpansion\r\n"%~dp0Start_PolyStrata.bat" --choose-engine\r\n'
 
 def variant(card):
     from app.device_profiles import device
     try:
-        return "strata-poly-" + device(card)[2] + ".exe"
+        target = device(card)[2]
+        if target in ("dp4a", "experimental-sm61"):
+            return "strata-poly-" + target + ".exe"
+        return None
     except ValueError:
         return None
 
@@ -50,6 +54,8 @@ def remember(root, folder, name, enabled):
 def official(folder, kind):
     if kind=="cuda12":
         raise ValueError("There is no official Pascal engine. Run Enable_Custom_Engine.bat to opt in.")
+    if folder in runtime.ACTIVE.values():
+        return folder/"strata-poly.exe"
     for filename in ("strata-poly.exe", "kit-stock/strata-poly.exe"):
         candidate = folder / filename
         if digest(candidate) == STOCK[kind]:
@@ -80,7 +86,7 @@ def engine_update(root, folder, name, pinned):
             current = saved
     if not (root/updater.STATE/"skip-checks").exists():
         try:
-            url = "https://api.github.com/repos/Erkliks/PolyStrata/releases/tags/v0.2.20-poly.18-kit.1"
+            url = "https://api.github.com/repos/Erkliks/PolyStrata/releases/tags/v0.2.20-poly.18-gtx.1"
             release = json.loads(updater.fetch(url, 1<<20, 4))
             newer = current
             for item in release["assets"]:
@@ -99,21 +105,32 @@ def engine_update(root, folder, name, pinned):
 def select(root, folder, kind, card, ask=False, stock=False):
     name = variant(card)
     if not name:
+        helper = root / HELPER
+        if helper.is_file() and not helper.is_symlink() and helper.read_bytes() == BAT:
+            helper.unlink()
         return official(folder, kind), False
     meta = json.loads((root/"profiles/hardware-assets.json").read_bytes())[name]
     state = (root if folder.name=="cuda12-poly18" else folder) / (name + ".choice")
     choice = state.read_text("utf8").strip() if state.is_file() else ""
     if not state.exists() and folder == runtime.directory(root, kind):
-        prior = root / "runtime" / (kind + "-poly16") / state.name
-        if prior.is_file() and not prior.is_symlink():
-            choice = prior.read_text("utf8").strip()
+        for version in ("poly19", "poly18", "poly16"):
+            prior = root / "runtime" / (kind + "-" + version) / state.name
+            if prior.is_file() and not prior.is_symlink():
+                choice = prior.read_text("utf8").strip()
+                break
     if kind=="cuda12" and (ask or choice!="custom") and not stock:
         print("Pascal requires the experimental SM61 engine and CUDA 12.9 libraries. No stock engine is available.")
     if stock:
         choice = "stock"
     elif ask or choice not in ("custom", "stock"):
         print(f"Community engine for {card[1]}: {name} ({meta['bytes']/2**20:.1f} MiB).")
-        print("Includes KV fixes" + (" and GTX DP4A prefill" if "dp4a" in name else "") + ".")
+        if "dp4a" in name:
+            print("GTX 16 DP4A speeds up reading prompts. Potential gain: 1.5-4x pp/s (estimate).")
+            print("GTX 1650: about 2x on a 2K test. Long text reported at 100-130 pp/s.")
+            print("Images, file reads and writing can be slower. 4x is not a controlled result.")
+            print("This older poly.18 build can use more VRAM. Enter or N keeps official PolyStrata.")
+        else:
+            print("Pascal compatibility build only. No verified DP4A speedup. N stops setup.")
         print("Experimental. Opting in includes future verified engine updates with kit releases.")
         choice = "custom" if input("Use this build? [y/N] ").strip().lower() in ("y","yes") else "stock"
     if choice == "custom":

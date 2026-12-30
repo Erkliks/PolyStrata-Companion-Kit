@@ -1,12 +1,12 @@
-"""Windows runtime installer for PolyStrata v0.2.20-poly.18."""
+"""Verified Windows engine discovery with a known compatible fallback."""
 import ctypes, json, os, re, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
 import weights
 
-BASE="https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.18/strata-poly-windows-x64-"
-CUDA=("cuda-engine",BASE+"932700327a247a50.zip",141403554,"963bcf47bf0670d9e422ac0569669d0fc5ae93736b1619c52b5009f5e760e701")
+BASE="https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.19/strata-poly-windows-x64-"
+CUDA=("cuda-engine",BASE+"48f533fef5ea3daa.zip",164469144,"1f46e2e171d8f929a9df5fa296ef439363f2464dbf2abf7f8ee612b1555fc5af")
 BLAS=("cublas","https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.0.0.19-archive.zip",399809469,"c8fb12715b9639f51983315cc4b195e272128c675aa3766b13c4f470b892e6c8")
-HIP=("hip-rdna3",BASE+"hip-rdna3-7519242a8142cce4.zip",241197123,"6020ffbfe86b70b451b4585bbda4529e6cdf39af31d6c9038a5caaa81b3e518e")
+HIP=("hip-rdna3",BASE+"hip-rdna3-3232ad0b3c8f8aaf.zip",241734910,"a5d5dda09809310b63c81229458ccdb0bfd34a06cb87ba7ff53b0b2fda7c91d2")
 PACKAGES={"hip":[HIP],"cuda":[CUDA,BLAS]}
 PACKAGES.update({'cuda12': [('cuda_cudart',
              'https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.9.79-archive.zip',
@@ -16,18 +16,73 @@ PACKAGES.update({'cuda12': [('cuda_cudart',
              'https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip',
              549755186,
              'd534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed')],
- 'hip2': [('hip-rdna2',
-           'https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.18/strata-poly-windows-x64-hip-rdna2-7519242a8142cce4.zip',
-           187573596,
-           'c4cd597a686e6635d23846fd88a831b2cfa042f49d725eda7e116d4fa4179c3e')],
- 'hip4': [('hip-rdna4',
-           'https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.18/strata-poly-windows-x64-hip-rdna4-7519242a8142cce4.zip',
-           556141837,
-           '81ffba3ed89372170b7d7edcd76cf044b6c5bb8650657e5c6dafda19fb6904c1')]})
+ 'hip2': [("hip-rdna2",BASE+"hip-rdna2-3232ad0b3c8f8aaf.zip",188175349,"15d54ac638e048df05c8432f5505656dc9e08726154af18a3c389296893fa11e")],
+ 'hip4': [("hip-rdna4",BASE+"hip-rdna4-3232ad0b3c8f8aaf.zip",556711983,"5ace613f872b747478592ff435108192f8b735a450263bd11c08fde2abfe89fc")]})
 CUDA12_DLLS=["cublas64_12.dll","cublasLt64_12.dll","cudart64_12.dll"]
 DLLS=["cublas64_13.dll","cublasLt64_13.dll","nvblas64_13.dll"]
+UPSTREAM = "https://github.com/simplexai-labs/PolyStrata/releases/download/"
+LATEST = "https://api.github.com/repos/simplexai-labs/PolyStrata/releases/latest"
+ACTIVE = {}
+BASELINE = (0,2,20,19)
+
 def directory(root,kind):
-    return root/"runtime"/(kind+"-poly18")
+    return ACTIVE.get((root,kind),root/"runtime"/(kind+("-poly18" if kind=="cuda12" else "-poly19")))
+
+def release_asset(release,kind):
+    tag=release["tag_name"]
+    match=re.fullmatch(r"v(\d{1,5})\.(\d{1,5})\.(\d{1,5})-poly\.(\d{1,5})",tag)
+    if not match or release["draft"] or release["prerelease"]:
+        raise ValueError("Expected a stable PolyStrata release")
+    prefix={"cuda":"","hip2":"hip-rdna2-","hip":"hip-rdna3-","hip4":"hip-rdna4-"}[kind]
+    pattern="strata-poly-windows-x64-"+prefix+r"[0-9a-f]{16}\.zip"
+    item,=[a for a in release["assets"] if re.fullmatch(pattern,a["name"])]
+    url=UPSTREAM+tag+"/"+item["name"]
+    if (item["browser_download_url"]!=url or not 0<item["size"]<=1024**3 or
+            not re.fullmatch("sha256:[0-9a-f]{64}",item.get("digest") or "")):
+        raise ValueError("Invalid upstream engine asset")
+    return tuple(map(int,match.groups())), (PACKAGES[kind][0][0],url,item["size"],item["digest"][7:])
+
+def install(root,kind):
+    import updater
+    from app import hardware
+    if kind=="cuda12":
+        return _install(root,kind,directory(root,kind),PACKAGES[kind])
+    key=root,kind
+    ACTIVE.pop(key,None)
+    baseline=directory(root,kind)
+    receipt=root/"runtime"/(kind+"-official.json")
+    current=BASELINE
+    selected=None
+    if receipt.is_file():
+        try:
+            saved=json.loads(receipt.read_bytes())
+            version,package=release_asset(saved,kind)
+            folder=receipt.parent/(kind+"-"+saved["tag_name"])
+            if version>BASELINE and hardware.digest(folder/"strata-poly.exe")==saved["exe_sha256"] and saved["exe_sha256"]:
+                validate(folder,kind)
+                current,selected=version,folder
+        except (ValueError,OSError,KeyError,TypeError):
+            pass
+    if not (root/updater.STATE/"skip-checks").exists():
+        try:
+            release=json.loads(updater.fetch(LATEST,2<<20,5))
+            version,package=release_asset(release,kind)
+            if version>current:
+                tag=release["tag_name"]
+                print("New official engine:",tag,kind)
+                folder=receipt.parent/(kind+"-"+tag)
+                if folder.exists():
+                    raise ValueError("Unverified runtime folder already exists")
+                folder=_install(root,kind,folder,[package]+PACKAGES[kind][1:],verify=True)
+                release["exe_sha256"]=hardware.digest(folder/"strata-poly.exe")
+                updater.write_file(receipt,json.dumps(release).encode())
+                selected=folder
+        except (ValueError,OSError,KeyError,TypeError,RuntimeError,zipfile.BadZipFile,subprocess.SubprocessError) as exc:
+            print("Official update unavailable. Using verified fallback.",exc)
+    if selected:
+        ACTIVE[key]=selected
+        return selected
+    return _install(root,kind,baseline,PACKAGES[kind])
 
 def validate(folder,kind):
     if kind=="cuda12":
@@ -69,12 +124,10 @@ def extract(archive,stage,blas):
             else:
                 z.extract(entry,stage)
 
-def install(root,kind):
-    target=directory(root,kind)
+def _install(root,kind,target,packages,verify=False):
     if target.exists():
         validate(target,kind)
         return target
-    packages=PACKAGES[kind]
     print(f"Installing {kind.upper()} runtime from "+("NVIDIA" if kind=="cuda12" else "PolyStrata and NVIDIA" if kind=="cuda" else "PolyStrata")+
           f" ({sum(x[2] for x in packages)/1e6:.0f} MB).")
     if shutil.disk_usage(root).free < 2*2**30:
@@ -90,6 +143,8 @@ def install(root,kind):
             extract(archive,stage,name if name in ("cublas","cuda_cudart","libcublas") else False)
             archives.append(archive)
         validate(stage,kind)
+        if verify:
+            probe(stage,kind)
         stage.rename(target)
         for archive in archives:
             archive.unlink()

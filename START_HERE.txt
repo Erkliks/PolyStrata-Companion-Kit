@@ -1,8 +1,9 @@
-POLYSTRATA COMPANION KIT v1.2.3
+POLYSTRATA COMPANION KIT v1.2.4
 Windows x64  /  Qwen4 35B A3B  /  Local Agent Studio
 
 UPDATES
-Community GPU builds include KV fixes. Y opts in, Enter uses stock where available.
+RTX and Radeon use official engines with both KV fixes.
+GTX 16 can opt into poly.18 DP4A. Enter uses the official engine.
 On Pascal SM61, only the experimental community engine is available.
 Declining stops setup before downloading CUDA 12.9 or the model.
 After declining, run Enable_Custom_Engine.bat to opt in later. Stop both
@@ -36,9 +37,9 @@ FIRST START
    missing it offers signed Python 3.12.10 from python.org for this user.
    --check-only checks the driver and Python without downloading anything.
 3. Setup downloads the matching runtime. Pascal uses CUDA 12.9 libraries
-   from NVIDIA (553 MB). Other supported NVIDIA cards use poly.18 CUDA 13
-   and cuBLAS (541 MB). Radeon HIP downloads are 188 MB for RDNA 2,
-   241 MB for RDNA 3 and 556 MB for RDNA 4.
+   from NVIDIA (553 MB). Other supported NVIDIA cards use official CUDA 13
+   and cuBLAS (564 MB). Radeon HIP downloads are 188 MB for RDNA 2,
+   242 MB for RDNA 3 and 557 MB for RDNA 4.
    No separate CUDA toolkit or HIP SDK is required. Verified runtime ZIPs
    are removed after setup. Run the same BAT to reuse the installed runtime.
    On AMD, HIP checks the device and VRAM before the model download.
