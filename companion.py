@@ -1,4 +1,4 @@
-"""PolyStrata Companion Kit. Windows x64, CUDA 13 or HIP RDNA3, Qwen4 35B A3B."""
+"""PolyStrata Companion Kit. Windows x64, CUDA 12.9/13 or HIP RDNA 2/3/4, Qwen4 35B A3B."""
 from __future__ import annotations
 import argparse, csv, json, os, re, socket, struct, subprocess as sp, sys, time
 from pathlib import Path
@@ -14,15 +14,7 @@ PY = VENV / "Scripts" / "python.exe"
 REQUIRED = [
             "app/serve/server.py", "tokenizer/vocab.json", "profiles/qwen4exp-40x256.prof",
             "local-agent/agent_saves.py","local-agent/local_agent.py", "local-agent/index.html", "requirements-companion.txt"]
-PROFILES = {
-    "gtx1650": ("GTX 1650", 4, 16, 4, {"256k":512,"512k":640,"96k":512}),
-    "rtx3050": ("RTX 3050", 4, 16, 6, {"256k":512,"512k":640}),
-    "rtx8": ("RTX 20 / 30 / 40", 8, 16, 6, {"256k":512,"512k":640,"1m":896}),
-    "rtx16": ("RTX 20 / 30 / 40", 16, 32, 8, {"256k":1024,"512k":1280,"1m":1536})
-}
-PROFILES["rtx5060ti"] = ("RTX 5060 Ti",16,32,8,{"256k":1024,"512k":1280,"1m":1536})
-PROFILES["rx7600"] = ("Radeon RX 7600",8,32,8,{"256k":512,"512k":640,"768k":768,"1m":896})
-CONTEXT = {"96k":98304, "256k":262144, "512k":524288, "768k":786432, "1m":1048576}
+from app.device_profiles import CONTEXT, plan
 IMPORTS = "import numpy,jinja2,regex,yaml,tqdm,requests,PIL.Image,psutil,colorama"
 
 def require(ok, message):
@@ -60,7 +52,7 @@ def detect():
         cards = [(u.strip(),n.strip(),int(m.strip()),int(round(float(c)*10)))
                  for u,n,m,c in csv.reader(text.strip().splitlines())]
     except (ValueError,sp.SubprocessError,OSError) as exc:
-        raise ValueError("Cannot query the NVIDIA driver. Check nvidia-smi and your CUDA 13 driver.") from exc
+        raise ValueError("Cannot query the NVIDIA driver. Check nvidia-smi and the NVIDIA driver.") from exc
     require(cards, "No NVIDIA card was detected.")
     if len(cards)==1:
         return cards[0]
@@ -71,66 +63,21 @@ def detect():
     return cards[int(selected)-1]
 
 def system_ram():
-    class Status(ctypes.Structure):
-        _fields_=[("length",ctypes.c_uint32),("load",ctypes.c_uint32),("total",ctypes.c_uint64),("rest",ctypes.c_uint64*6)]
-    info=Status()
-    info.length=ctypes.sizeof(info)
-    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
-        raise ctypes.WinError()
-    return info.total/2**30
-
-def automatic(card,ram):
-    _,name,mib,sm=card
-    require(ram>=15,"These profiles need 16 GB of installed system RAM or more.")
-    if sm=="gfx1102":
-        require(ram>=31,"The RX 7600 profile needs 32 GB of installed system RAM.")
-        profile="rx7600"
-    elif re.search(r"\bRTX\s*5060\s*Ti\b",name,re.I):
-        require(ram>=31,"The RTX 5060 Ti profile requires 32 GB of system RAM.")
-        profile="rtx5060ti"
-    elif re.search(r"\bGTX\s*1650\b",name,re.I):
-        profile="gtx1650"
-    elif re.search(r"\bRTX\s*3050\b",name,re.I) and mib<7936:
-        profile="rtx3050"
-    elif re.search(r"\bRTX\s*[234]0\d\d",name,re.I):
-        profile="rtx16" if mib>=16128 and ram>=31 else "rtx8"
-    else:
-        raise ValueError(f"No supported profile for {name} ({mib} MiB).")
-    choose_format(profile,card)
-    return profile
-
-def choose_format(profile,card):
-    _,name,mib,sm=card
-    _,gb,_,_,_=PROFILES[profile]
-    if profile=="rx7600":
-        require(sm=="gfx1102" and re.search(r"\bRX\s*7600\s*$",name,re.I) and mib>=7936,
-                "The AMD profile requires an RX 7600 with 8 GB VRAM.")
-        return "q8_0"
-    require(isinstance(sm,int),"This profile requires NVIDIA hardware.")
-    if profile=="rtx5060ti":
-        require(sm==120 and re.search(r"\bRTX\s*5060\s*Ti\b",name,re.I),
-                "This kit is for an RTX 5060 Ti 16 GB with compute capability 12.0.")
-        require(mib>=16128,"The 8 GB RTX 5060 Ti cannot use this 16 GB profile.")
-        return "q8_0"
-    require(sm<120 and not re.search(r'RTX\s*50\d\d',name,re.I),
-            "The only supported RTX 50 card is the 16 GB RTX 5060 Ti.")
-    require(sm in (75,80,86,89),f"No tested runtime architecture for SM{sm} in these profiles.")
-    require(mib >= gb*1024-256, f"Detected {mib} MiB. This profile needs {gb} GB of VRAM.")
-    if profile in ("gtx1650","rtx3050"):
-        require(re.search(r'GTX\s*1650' if profile=="gtx1650" else r'RTX\s*3050',name,re.I),
-                "Select the launcher matching your GPU.")
-        return "q8_0"
-    require("RTX" in name.upper(), "Choose a GeForce RTX 20, 30 or 40 series GPU for this launcher.")
-    if sm>=80:
-        return "nvfp4"
-    return "q8_0"
-
-def context_menu(profile,card):
-    menu=PROFILES[profile][-1]
-    if profile in ("rtx8","rtx16") and card[3]==75:
-        reserve=(menu["512k"]+menu["1m"])//2
-        return {"256k":menu["256k"],"512k":menu["512k"],"768k":reserve,"1m":menu["1m"]}
-    return menu
+    kib=ctypes.c_uint64()
+    if ctypes.windll.kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(kib)) and kib.value:
+        return kib.value//(1024*1024)
+    # Fall back to the installed memory modules, never the usable/free memory.
+    try:
+        powershell=Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+        total=sp.check_output([str(powershell),"-NoProfile","-NonInteractive","-Command",
+            "[uint64]((Get-CimInstance Win32_PhysicalMemory | Measure-Object Capacity -Sum).Sum)"],
+            text=True,timeout=20)
+        installed=int(total.strip())//2**30
+        if installed>0:
+            return installed
+    except (OSError,ValueError,KeyError,sp.SubprocessError):
+        pass
+    raise ValueError("Cannot determine physical RAM from firmware or installed memory modules.")
 
 def model_file(s):
     s = str(s).strip().strip('"').strip("'")
@@ -209,14 +156,12 @@ def pick_model(arg,quant):
     return value
 
 def configs(profile,card,model,mmproj=None):
-    label,gb,ram,threads,menu=PROFILES[profile]
-    kv=choose_format(profile,card)
-    menu=context_menu(profile,card)
+    gb,threads,menu,kv=profile.gb,profile.threads,profile.menu,profile.kv
     large=gb>=8
     modelname="qwen4-35b-a3b-gsq-rco-iq3-xxs" if "iq3_xxs" in model.name.lower() else "qwen4-35b-a3b-abliterated-gsq-rco"
-    kind="hip" if profile=="rx7600" else "cuda"
+    kind=profile.kind
     engine=runtime.directory(ROOT,kind)
-    base=dict(model_name=modelname,aliases=["qwen4-35b-a3b","qwen4"],arch="qwen4exp",effort_position="start",backend=kind,
+    base=dict(model_name=modelname,aliases=["qwen4-35b-a3b","qwen4"],arch="qwen4exp",effort_position="start",backend="hip" if kind.startswith("hip") else "cuda",
               exe=str(engine/"strata-poly.exe"),cwd=str(engine),tokenizer=str(ROOT/"tokenizer"),
               host="127.0.0.1",port=8080,memory_guard=False,idle_unload_s=0,engine_silence_s=0,
               fit_max_tokens=True,reasoning_loop_recovery="wrap",anthropic_thinking="on_request",
@@ -225,7 +170,7 @@ def configs(profile,card,model,mmproj=None):
                                                           for h in ("localhost","127.0.0.1")],
               env={"STRATA_QWEN4_PLE_AHEAD":"1","STRATA_NO_QWEN4_MEMORY_GUARD":"1"})
     base["cors_origins"]=base["trusted_origins"][:]
-    if kind=="hip":
+    if kind.startswith("hip"):
         base["hip_ordinal"]=int(card[0])
         base["env"]["HIP_VISIBLE_DEVICES"]=card[0]
     if large:
@@ -246,25 +191,25 @@ def configs(profile,card,model,mmproj=None):
     for key,res in menu.items():
         args=["--model",str(model),"--threads",str(threads),"--kv",kv,
               "--kv-block-cache","1024","--kv-block-stage-above","0",
-              "--vram-physical","--max-vram-mib",str(gb*1024),"--vram-reserve-mib",str(res),
-              "--max-context",str(CONTEXT[key]),"--prompt-batch","512" if not large and key=="512k" else "1024",
+              "--vram-physical","--max-vram-mib",str(min(gb*1024,card[2])),"--vram-reserve-mib",str(res),
+              "--max-context",str(CONTEXT[key]),"--prompt-batch","128" if gb<=2 else "512" if not large and CONTEXT[key]>=524288 else "1024",
               "--stage-mib","128" if large else "64","--stage-read-mib","512" if large else "128"]
         if large or key!="512k":
             args+=["--stage-ring","1"]
-        if profile in ("rtx8","rtx16") and card[3]==75:
+        if profile.series=="RTX 20":
             args+=["--prompt-int8"]
         args+=["--ple-direct","--ram-experts-mib","-1","--prompt-cache","4",
                "--expert-profile",str(ROOT/"profiles"/"qwen4exp-40x256.prof"),"--no-draft"]
         data[key]=dict(base,args=args)
     return data
 
-def select_context(menu,ctx):
+def select_context(menu,ctx,default):
     options=list(menu)
     if not ctx:
         print()
         for i,k in enumerate(options,1):
-            print(f"  {i}. {k.upper():>4}    {CONTEXT[k]:>9,} tokens   |   {menu[k]} MiB reserve")
-        ctx=input("\nContext [1]: ").strip().lower() or "1"
+            print(f"[{i}] {k.upper()}")
+        ctx=input(f"\nContext [{options.index(default)+1}]: ").strip().lower() or default
     if ctx.isdigit() and 1<=int(ctx)<=len(options):
         ctx=options[int(ctx)-1]
     require(ctx in options,"Available contexts: "+", ".join(options))
@@ -280,13 +225,13 @@ def ports_free():
 
 def serve(py,config,card,profile,ctx,autobrowse):
     ports_free()
-    kind="hip" if profile=="rx7600" else "cuda"
+    kind=profile.kind
     env=dict(runtime.environment(runtime.directory(ROOT,kind),kind),PYTHONPATH=os.pathsep.join([str(APP),str(APP/"tools")]),
              PYTHONUNBUFFERED="1",PYTHONDONTWRITEBYTECODE="1",
              STRATA_QWEN4_PLE_AHEAD="1",STRATA_NO_QWEN4_MEMORY_GUARD="1",
              LOCAL_AGENT_PORT="8780",COMPANION_SLOT_DIR=str(ROOT/"slot_cache"),COMPANION_CONTEXT=str(CONTEXT[ctx]),
-             COMPANION_LARGE="1" if PROFILES[profile][1]>=8 else "0")
-    env["HIP_VISIBLE_DEVICES" if kind=="hip" else "CUDA_VISIBLE_DEVICES"]=card[0]
+             COMPANION_LARGE="1" if profile.gb>=8 else "0")
+    env["HIP_VISIBLE_DEVICES" if kind.startswith("hip") else "CUDA_VISIBLE_DEVICES"]=card[0]
     children=[]
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     def check():
@@ -331,7 +276,7 @@ def serve(py,config,card,profile,ctx,autobrowse):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile",choices=["auto",*PROFILES])
+    parser.add_argument("profile",choices=["auto","gtx1650","rtx3050","rtx8","rtx16","rx7600","rtx5060ti"])
     parser.add_argument("context",nargs="?",type=str.lower)
     parser.add_argument("--model")
     parser.add_argument("--config-only",action="store_true")
@@ -342,40 +287,37 @@ def main():
     opts=parser.parse_args()
     preflight()
     kind=os.environ.get("COMPANION_BACKEND","cuda")
+    require(kind in ("cuda","hip","hip2","hip4"),"Unknown GPU backend")
     physical=system_ram()
-    if kind=="hip":
-        require(physical>=31,"The RX 7600 profile requires 32 GB of system RAM.")
+    if kind.startswith("hip"):
+        require(physical>=8,"At least 8 GiB installed RAM required.")
         engine=runtime.install(ROOT,kind)
         for key in ("HIP_VISIBLE_DEVICES","ROCR_VISIBLE_DEVICES","CUDA_VISIBLE_DEVICES","GPU_DEVICE_ORDINAL","HIP_PATH","HIP_DEVICE_LIB_PATH","LLVM_PATH"):
             os.environ.pop(key,None)
-        card=runtime.amd_card(engine)
+        card=runtime.amd_card(engine,kind)
     else:
         card=detect()
-    print(f"Detected {card[1]}, {card[2]} MiB VRAM, {physical:.1f} GiB usable system RAM")
-    profile=automatic(card,physical) if opts.profile=="auto" else opts.profile
-    label,gb,ram,threads,menu=PROFILES[profile]
-    kv=choose_format(profile,card)
-    print(f"\nPolyStrata Companion Kit    |    {label}    |    {gb} GB VRAM / {ram} GB RAM")
-    print(f"{card[1]}   {card[2]} MiB   {kind.upper()} {card[3]}   {kv} KV   {threads} threads")
-    print("Block cache 1024   Stage above 0   Reasoning loop recovery: wrap")
-    if gb>=8 and kv=="q8_0":
-        if card[3]==75:
-            print("RTX 20 series uses Q8_0 KV and --prompt-int8 (hardware INT8 Tensor Cores). 768K needs about 8 GiB of pinned RAM for KV alone.")
-        elif profile=="rtx5060ti":
-            print("RTX 5060 Ti 16 GB uses Q8_0 for all contexts. CUDA 13.0 / SM120.")
-        print("1M Q8_0 uses about 10.6 GiB of pinned system RAM for KV alone.")
-        if ram==16:
-            print("On 16 GB of RAM, start at 256K. 768K and 1M may page heavily or fail to load.")
+    profile=plan(card,physical)
+    require(opts.profile in ("auto",profile.key),"The selected profile does not match detected hardware. Use auto.")
+    kind,kv=profile.kind,profile.kv
+    print(f"{card[1]} ({profile.series}, {card[3]}) | {card[2]} MiB VRAM | {physical} GiB RAM")
+    print(f"{profile.quant} | {kv} KV | {profile.threads} threads")
+    if profile.gb<4 or physical<16:
+        print("Experimental memory tier. Model startup may fail or page to SSD.")
+    if opts.context:
+        opts.context=select_context(profile.menu,opts.context,profile.default)
     if kind=="cuda":
         engine=runtime.install(ROOT,kind)
+    elif kind=="cuda12":
+        engine=runtime.directory(ROOT,kind)
     exe,custom=hardware.select(ROOT,engine,kind,card,opts.choose_engine,opts.stock)
     if not custom:
         runtime.probe(engine,kind,exe)
     print("Selected engine:",exe.relative_to(engine),"(custom)" if custom else "(stock)")
     if opts.choose_engine:
         # A standalone opt-in must never trigger model or Python dependency downloads.
-        for key in context_menu(profile,card):
-            preset=CONF/f"strata-{profile}-{key}.json"
+        for key in profile.menu:
+            preset=CONF/f"strata-{profile.key}-{key}.json"
             if preset.is_file():
                 cfg=json.loads(preset.read_bytes())
                 cfg["exe"]=str(exe)
@@ -385,7 +327,7 @@ def main():
         print("Engine selection saved. Run Start_PolyStrata.bat to launch.")
         return
     py=prepare()
-    model=pick_model(opts.model,"IQ2_S" if gb==4 else "IQ3_XXS")
+    model=pick_model(opts.model,profile.quant)
     print("Model:",model)
     mmproj=weights.ensure_mmproj(ROOT,model,allow_download=not opts.skip_mmproj_download)
     if mmproj:
@@ -395,23 +337,23 @@ def main():
     data=configs(profile,card,model,mmproj=mmproj)
     for folder in (CONF,ROOT/"slot_cache",ROOT/"pin_cache"):
         folder.mkdir(exist_ok=True)
-    write_presets(data,profile,exe)
+    write_presets(data,profile.key,exe)
     if opts.config_only:
         return
-    ctx=select_context(context_menu(profile,card),opts.context)
+    ctx=select_context(profile.menu,opts.context,profile.default)
     if ctx in ("768k","1m"):
         size=CONTEXT[ctx]*10*(1088 if kv=="q8_0" else 576)/(2**30)
         print(f"{ctx.upper()} {kv} estimated KV backing: {size:.3f} GiB of system RAM.")
-    config=CONF/f"strata-{profile}-{ctx}.json"
+    config=CONF/f"strata-{profile.key}-{ctx}.json"
     try:
         serve(py,config,card,profile,ctx,not opts.no_browser)
     except EngineStartupError:
-        if not custom:
+        if not custom or kind=="cuda12":
             raise
         print("Custom engine startup failed. Retrying once with verified stock.")
         exe,_=hardware.select(ROOT,engine,kind,card,stock=True)
         runtime.probe(engine,kind,exe)
-        write_presets(data,profile,exe)
+        write_presets(data,profile.key,exe)
         serve(py,config,card,profile,ctx,not opts.no_browser)
 
 class EngineStartupError(RuntimeError):

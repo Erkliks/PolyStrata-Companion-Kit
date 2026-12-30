@@ -1,12 +1,17 @@
-# PolyStrata Companion Kit v1.2.1
+# PolyStrata Companion Kit v1.2.2
 
-Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.1 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.1/PolyStrata-Companion-Kit-v1.2.1.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.2 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.2/PolyStrata-Companion-Kit-v1.2.2.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
 
-## New in 1.2.1
+## New in 1.2.2
 
-Manual and automatic compaction show live progress for each chunk. The reading percentage depends on the backend. Summary length is shown in characters. Completed compactions retain the original messages in checkpoints.
+The launcher selects a runtime, model quant and context menu using the GPU series, architecture, dedicated VRAM and physically installed RAM. Shared GPU memory is excluded. It uses firmware or the installed memory modules to measure RAM.
 
-The installer downloads a separate poly.18 runtime on first launch after upgrading. Your poly.16 runtime stays available for rollback. The same GPU profile inherits its stock or custom choice. Models and saved chats stay in place.
+- NVIDIA Pascal SM61, GTX 16 and RTX 20, 30, 40 and 50 families. RTX 30 and 40 use NVFP4 KV, including the 4 and 6 GB RTX 3050. Other families use Q8_0.
+- AMD discrete Radeon RDNA 2 (gfx1030/31/32), RDNA 3 (gfx1100/01/02) and RDNA 4 (gfx1200/01) use Q8_0. HIP checks the architecture before model setup.
+- IQ2_S below 8 GB VRAM, and on 8–11 GB cards paired with under 12 GB RAM. IQ3_XXS otherwise. No larger model is installed automatically.
+- The [preset table](START_HERE.txt) shows where 96K is offered. Press Enter for the default. Use a named context such as 256k for shortcuts because menu numbers vary.
+
+These are proposed capacity tiers. Small GPUs, low-RAM machines and the largest contexts may exhaust memory or page heavily. Model inference was tested on a GTX 1650 4 GB with 16 GB of RAM. Other device combinations were simulated. Pascal and RDNA 2/4 are experimental.
 
 ## First launch
 
@@ -15,11 +20,13 @@ The installer downloads a separate poly.18 runtime on first launch after upgradi
 3. Run **Start_PolyStrata.bat**. You can run it with --check-only to inspect prerequisites. Setup may offer driver and Python installation. The launcher obtains the runtime and model separately.
 4. Open http://127.0.0.1:8780/ and pick your project under Files. After restarting the agent, reload old tabs.
 
-## Optional Windows engines
+## Windows engines
 
-Press Enter or N for the stock engine. Run **Enable_Custom_Engine.bat** later with the services stopped to reconsider. It removes itself after successful installation. Relaunch **Start_PolyStrata.bat**. Use **Start_PolyStrata.bat --stock** to switch back. Stock and custom engines use separate paths. A failed download, integrity check, probe or model-server startup falls back to stock when available.
+The [nine community builds](https://github.com/Erkliks/PolyStrata/releases/tag/v0.2.20-poly.18-kit.1) are opt-in. The launcher checks the selected binary against profiles/hardware-assets.json. GTX 16 uses the custom DP4A path only after opting in.
 
-The six optional [builds](https://github.com/Erkliks/PolyStrata/tree/v0.2.20-poly.18-kit.1) target the existing GTX 1650 (DP4A), RTX 20 (SM75), RTX 30 (SM86), RTX 40 (SM89), RTX 5060 Ti 16 GB (SM120) and RX 7600 (GFX1102) profiles. The launcher checks both name and architecture. The GTX build enables DP4A at compile time. Declining it selects the official binary without adding --prompt-int8. Only GTX 1650 inference was tested for this release. See profiles/hardware-assets.json for initial SHA-256 values.
+Pascal SM61 requires the experimental community engine with CUDA 12.9. Declining stops before downloading the runtime or model. Other supported GPUs can use the official engine by pressing Enter or N, or by running **Start_PolyStrata.bat --stock**. Failed community downloads and startup checks fall back to stock when available.
+
+Run **Enable_Custom_Engine.bat** with the services stopped to reconsider. The helper removes itself after successful installation. Relaunch **Start_PolyStrata.bat**.
 
 Startup compares enabled engines with the release inventory. It also checks the pinned fork release for newer matching -r2.exe, -r3.exe and subsequent revisions, requests confirmation and verifies the asset size and GitHub SHA-256. Disabling startup checks disables these additional online checks. Each user downloads just the selected build.
 

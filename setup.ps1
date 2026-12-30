@@ -133,26 +133,40 @@ function Request-Driver {
 function Select-Backend {
     $cards=@(Get-CimInstance Win32_VideoController)
     $nv=@($cards | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_10DE*' })
-    $amd=@($cards | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_1002*' -and $_.Name -match '\bRX\s*7600\s*$' })
+    $amd=@($cards | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_1002*' -and $_.Name -match '\bRX\s*(6[6-9]|7[6-9]|90)\d\d' })
     if ($amd.Count -and $nv.Count) {
-        if ((Read-Host 'Choose NVIDIA (1) or AMD RX 7600 (2) [1]') -eq '2') {return 'hip'}
+        if ((Read-Host 'Choose NVIDIA (1) or AMD (2) [1]') -ne '2') {return 'cuda'}
+    }
+    if ($amd.Count) {
+        $index=0
+        if ($amd.Count -gt 1) {
+            for ($i=0;$i -lt $amd.Count;$i++) {Write-Host "$($i+1). $($amd[$i].Name)"}
+            $choice=Read-Host 'AMD GPU [1]'
+            if ($choice) {$index=[int]$choice-1}
+            if ($index -lt 0 -or $index -ge $amd.Count) {throw 'Invalid GPU selection.'}
+        }
+        $env:COMPANION_AMD_NAME=$amd[$index].Name
+        switch -Regex ($env:COMPANION_AMD_NAME) {
+            'RX\s*6' {return 'hip2'}
+            'RX\s*7' {return 'hip'}
+            'RX\s*9' {return 'hip4'}
+        }
     }
     if ($nv.Count) {return 'cuda'}
-    if ($amd.Count) {return 'hip'}
     if ($cards.PNPDeviceID -like 'PCI\VEN_1002*') {
-        throw 'This kit currently supports only RX 7600 on AMD. Other AMD GPUs are unsupported. If using RX 7600, check your driver.'
+        throw 'No supported discrete Radeon detected. Check the driver and supported architectures in START_HERE.txt.'
     }
     throw 'No supported display adapter detected. Install your GPU driver and retry.'
 }
 function Start-Companion($profileName,$parameters) {
     $env:COMPANION_BACKEND=Select-Backend
-    $amd=$env:COMPANION_BACKEND -eq 'hip'
+    $amd=$env:COMPANION_BACKEND -like 'hip*'
     if ($amd) {
-        $gpu=Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_1002*' -and $_.Name -match '\bRX\s*7600\s*$' } | Select-Object -First 1
+        $gpu=Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_1002*' -and $_.Name -eq $env:COMPANION_AMD_NAME } | Select-Object -First 1
         if ($gpu.ConfigManagerErrorCode -ne 0 -or -not $gpu.DriverVersion) {
             throw 'Install AMD Software Adrenalin Edition from https://www.amd.com/en/support/download/drivers.html then restart and rerun.'
         }
-        Write-Host "AMD RX 7600 driver $($gpu.DriverVersion). HIP will verify the card after runtime setup."
+        Write-Host "$($gpu.Name) driver $($gpu.DriverVersion). HIP will verify the card after runtime setup."
     } else {
         $driver=Find-NvidiaDriver
         if ($driver -gt 0) {Write-Host ('NVIDIA driver {0:0.00}' -f ($driver/100.0))}

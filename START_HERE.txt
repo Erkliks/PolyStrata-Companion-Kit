@@ -1,8 +1,10 @@
-POLYSTRATA COMPANION KIT v1.2.1
+POLYSTRATA COMPANION KIT v1.2.2
 Windows x64  /  Qwen4 35B A3B  /  Local Agent Studio
 
 UPDATES
-Optional community GPU builds include KV fixes. Y opts in, Enter uses stock.
+Community GPU builds include KV fixes. Y opts in, Enter uses stock where available.
+On Pascal SM61, only the experimental community engine is available.
+Declining stops setup before downloading CUDA 12.9 or the model.
 After declining, run Enable_Custom_Engine.bat to opt in later. Stop both
 services first. The helper disappears after success. Relaunch normally.
 Start_PolyStrata.bat --stock selects the official engine again.
@@ -27,15 +29,16 @@ FIRST START
 2. Run Start_PolyStrata.bat. If both vendors are available, choose one.
    Windows checks the display driver first. NVIDIA needs R580 or newer.
    Approve a Windows Update driver if offered. Save your work first.
-   For an RX 7600, install AMD Software Adrenalin Edition if the driver is
+   For a supported Radeon, install AMD Software Adrenalin Edition if the driver is
    missing. https://www.amd.com/en/support/download/drivers.html
    If Windows needs a restart, restart and run the same BAT again.
    The launcher checks 64-bit Python 3.10 to 3.12 with pip and venv. If
    missing it offers signed Python 3.12.10 from python.org for this user.
    --check-only checks the driver and Python without downloading anything.
-3. The launcher checks RAM and gets only the selected runtime from the
-   PolyStrata v0.2.20-poly.18 release. CUDA 13 plus NVIDIA cuBLAS needs a
-   522 MB download. AMD HIP RDNA3 needs 220 MB with bundled ROCm libraries.
+3. Setup downloads the matching runtime. Pascal uses CUDA 12.9 libraries
+   from NVIDIA (553 MB). Other supported NVIDIA cards use poly.18 CUDA 13
+   and cuBLAS (541 MB). Radeon HIP downloads are 188 MB for RDNA 2,
+   241 MB for RDNA 3 and 556 MB for RDNA 4.
    No separate CUDA toolkit or HIP SDK is required. Verified runtime ZIPs
    are removed after setup. Run the same BAT to reuse the installed runtime.
    On AMD, HIP checks the device and VRAM before the model download.
@@ -55,15 +58,15 @@ FIRST START
    pass --model with your first GGUF path.
 
    Weights are separate. Downloads go into models under the kit folder.
-   4 GB profiles use IQ2_S (35.15 GB total). Larger profiles use IQ3_XXS
+   IQ2_S requires 35.15 GB for the two model shards. IQ3_XXS needs more
    (37.30 GB total). Leave extra SSD space for Windows and runtime caches.
    Rerun after interruption to resume. Downloaded files are checked against
    pinned SHA-256 hashes. Local discovery checks names, sizes and GGUF headers.
-   Both profiles use SC117 shard 1 and the original ISTA-DASLab Q8_0 ngram
+   Both quants use SC117 shard 1 and the original ISTA-DASLab Q8_0 ngram
    for shard 2. The installer names shard 2 to match automatically.
    https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF
    https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/tree/main/ngram
-   CPU elastic image vision is automatic on both NVIDIA and AMD RX 7600: every
+   CPU elastic image vision is automatic on NVIDIA and supported AMD cards. Each
    launch checks for mmproj-Qwen4-35B-A3B-BF16.gguf (0.90 GB, SHA-256 verified),
    reusing a local copy if present or downloading it from ISTA-DASLab as needed.
 5. Local Agent opens at http://127.0.0.1:8780/ after the server is ready.
@@ -73,42 +76,64 @@ FIRST START
 
 AUTOMATIC PROFILES
 
-GPU                         VRAM / RAM     Context choices
-GTX 1650                      4 / 16 GB     256K  512K  96K
-RTX 3050                      4 / 16 GB     256K  512K
-RTX 20/30/40                  8 / 16 GB     256K  512K  [768K]  1M
-RTX 20/30/40                 16 / 32 GB     256K  512K  [768K]  1M
-RTX 5060 Ti                  16 / 32 GB     256K  512K  1M
+GT/GTX 10 (SM61), GTX 16, RTX 20/30/40/50 and discrete Radeon RX
+6600-6950, 7600-7900 and 9060/9070 families are detected. Exact GPU
+architecture must match the runtime. Integrated GPUs, Vega and Polaris
+are unsupported. The NVIDIA driver requirement remains R580 or newer.
+Pascal and RDNA 2/4 builds are experimental. Only GTX 1650 4/16 has
+been tested with actual model inference for this release.
 
-RX 7600                       8 / 32 GB     256K  512K  768K  1M
+The menu uses installed RAM and dedicated VRAM. Shared VRAM does not count.
+The values below are context sizes in K except 1M (1,048,576 tokens).
+* marks the default here. The launcher shows only sizes and numbers.
+Low-memory tiers and maximum presets can fail to load. Use a smaller
+context if memory pressure is high. 1-2 GB cards may not load any preset.
 
-The launcher picks the largest matching profile within hardware limits.
-The 8 GB RTX 3050 uses the 8 GB profile. Other RTX 50 GPUs are unsupported.
+VRAM GiB  RAM GiB     Choices
+ 1        12-15       32* 64
+ 1        16+         64* 96 128
+ 2        12-15       64*
+ 2        16-19       64 96 128* 256
+ 2        20+         128 256* 512
+ 3        8-11        32* 64
+ 3        12-15       64* 96 128
+ 3        16-19       128 256*
+ 3        20-23       128 256* 512
+ 3        24-31       256* 512 768
+ 3        32+         256* 512 768 1M
+ 4        8-11        32* 64 96
+ 4        12-15       96 128* 256
+ 4        16-23       128 256* 512
+ 4        24+         256* 512 768 1M
+ 5-7      8-11        64* 96 128
+ 5-7      12-15       128 256*
+ 5-7      16-23       128 256* 512 768
+ 5-7      24+         256* 512 768 1M
+ 8-11     8-11        128 256* 512
+ 8-11     12-15       256* 512
+ 8-11     16-23       256* 512 768 1M
+ 8-11     24+         256 512* 768 1M
+ 12+      8-11        256* 512
+ 12-15    12-15       256* 512 768
+ 16-19    12-15       256 512* 768
+ 12+      16+         256 512* 768 1M
+ 20+      12-15       256 512* 768 1M
 
-768K appears on RTX 20 series and RX 7600. Choose option 3 for 786,432 tokens or
-option 4 for 1M. On RTX 30 and 40 series the third option remains 1M.
-For long Kazakhstan Tax Code documents and 1C exports, try 512K first.
-Move to 768K when the text needs it. Leave room for the reply and tool output.
+RTX 30 / 40 use NVFP4 KV and the following menu overrides
+ 4        12-15       128 256* 512
+ 4        16-23       128 256* 512 768
+ 6-7      16-23       256* 512 768 1M
+ 8-11     12-15       256* 512 768
 
-256K is the default. Start there, especially with 16 GB of system RAM.
-1M means a configured limit of 1,048,576 tokens. Model support, available RAM,
-Windows memory pressure and driver limits affect whether it runs well.
-If startup fails for memory reasons or the PC begins paging, pick a smaller
-context.
-
-KV AND MEMORY SETTINGS
-
-Both 4 GB profiles, RTX 20 series, RX 7600 and RTX 5060 Ti use Q8_0 KV.
-RTX 30/40 profiles with at least 8 GB VRAM use NVFP4 KV.
-The launcher prints the GPU capability and chosen format before loading.
-GPU capability reference https://developer.nvidia.com/cuda/gpus
-Engine option reference вЂ” run strata-poly.exe --help in this folder.
+All other supported series use Q8_0 KV.
+IQ2_S is selected for under 8 GiB VRAM or 8-11 GiB VRAM with under
+12 GiB installed RAM. Other systems get IQ3_XXS.
 
 Estimated pinned system RAM for KV alone on this Qwen4 model
 
 Format        256K          512K          768K          1M
 Q8_0          2.66 GiB      5.31 GiB      7.97 GiB      10.63 GiB
-NVFP4         1.41 GiB      2.81 GiB         -           5.63 GiB
+NVFP4         1.41 GiB      2.81 GiB      4.22 GiB           5.63 GiB
 
 Budget this RAM from model load. Allow extra for Windows, model weights,
 the server and working buffers. On a 16 GB system 768K or 1M may fail to
@@ -120,18 +145,12 @@ All profiles use --kv-block-cache 1024, --kv-block-stage-above 0 and
 reasoning_loop_recovery "wrap". The launcher regenerates its own files in
 companion-configs. Existing standalone user presets are left alone.
 
-Profile            CPU threads      VRAM reserve in MiB, in menu order
-GTX 1650                 4             512 / 640 / 512
-RTX 3050 4 GB            6             512 / 640
-RTX 8 GB                 6             512 / 640 / [768] / 896
-RTX 16 GB                8            1024 / 1280 / [1408] / 1536
-RTX 5060 Ti 16 GB        8            1024 / 1280 / 1536
-RX 7600                  8             512 / 640 / 768 / 896
-Bracketed reserves are for 768K on RTX 20 series only. These are starting values.
+The launcher keeps the existing GTX 1650 256K and 512K reserves
+of 512 and 640 MiB. The generated JSON files contain the full settings.
 
 The API is local at http://127.0.0.1:8080/v1 and uses no API key. Keep it
 on loopback. Close any previous services on ports 8080 and 8780 first.
-For a preset shortcut, pass 256k, 512k, 768k, 1m or 96k when offered, e.g.
+For a preset shortcut, pass 32k, 64k, 96k, 128k, 256k, 512k, 768k or 1m when offered, e.g.
 Start_PolyStrata.bat 768k
 
 Use --config-only to generate the presets without starting either service.

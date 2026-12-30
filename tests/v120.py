@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as td:
              ('RTX 3050',86,'sm86'),('RTX 4090',89,'rtx40-sm89'),('RTX 5060 Ti',120,'rtx50-sm120'),
              ('Radeon RX 7600','gfx1102','gfx1102')]:
         assert h.variant(card(label,sm))=='strata-poly-'+expected+'.exe'
-    for label,sm in [('GTX 1080',61),('RTX 3050',75),('RX 470','gfx803'),('Tesla T4',75)]:
+    for label,sm in [('GTX 1080',75),('RTX 3050',75),('RX 470','gfx803'),('Tesla T4',75)]:
         assert not h.variant(card(label,sm))
     orig=folder/'strata-poly.exe'
     orig.write_bytes(b'old')
@@ -35,9 +35,9 @@ with tempfile.TemporaryDirectory() as td:
         assert select()==select()==(orig,False)
         assert answer.call_count==1 and not dl.called
         assert (base/h.HELPER).read_bytes()==h.BAT
-        data=c.configs("gtx1650",gtx,base/'IQ2_S.gguf')
+        data=c.configs(c.plan(gtx,16),gtx,base/'IQ2_S.gguf')
         c.write_presets(data,'gtx1650',orig)
-        for key in ('96k','256k','512k'):
+        for key in ('128k','256k','512k'):
             cfg=json.loads((base/f'strata-gtx1650-{key}.json').read_bytes())
             assert cfg['exe']==str(orig) and '--prompt-int8' not in cfg['args']
             assert cfg['args'][cfg['args'].index('--kv-block-stage-above')+1]=='0'
