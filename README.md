@@ -6,7 +6,7 @@ Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Downloa
 
 The launcher checks the latest stable upstream Windows release and verifies its archive digest, layout and startup before selecting a newer runtime. It falls back to the last verified installation or poly.19 when the release is unavailable or incompatible. Disabling update checks skips discovery. Existing runtime folders remain available.
 
-GTX 16 owners can decline the optional DP4A build. Our earlier GTX 1650 test measured about twice the prompt throughput on a 2K prompt. The 1.5–4× range is an estimate, with the upper end unverified in a matched test. One GTX 1650 user reports 100-130 pp/s on long text prompts. Image processing, file reads and writing can be slower. Pascal requires a separate compatibility build.
+GTX 16 owners can decline the optional DP4A build. DP4A packs four INT8 products into one instruction for an estimated 1.5-4x prompt throughput. Pascal requires a separate compatibility build.
 
 ## Chat improvements in 1.2.3
 

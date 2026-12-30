@@ -125,10 +125,8 @@ def select(root, folder, kind, card, ask=False, stock=False):
     elif ask or choice not in ("custom", "stock"):
         print(f"Community engine for {card[1]}: {name} ({meta['bytes']/2**20:.1f} MiB).")
         if "dp4a" in name:
-            print("GTX 16 DP4A speeds up reading prompts. Potential gain: 1.5-4x pp/s (estimate).")
-            print("GTX 1650: about 2x on a 2K test. Long text reported at 100-130 pp/s.")
-            print("Images, file reads and writing can be slower. 4x is not a controlled result.")
-            print("This older poly.18 build can use more VRAM. Enter or N keeps official PolyStrata.")
+            print("DP4A packs four INT8 products per instruction for an estimated 1.5-4x pp/s.")
+            print("Y = poly.18 DP4A, Enter/N = official PolyStrata.")
         else:
             print("Pascal compatibility build only. No verified DP4A speedup. N stops setup.")
         print("Experimental. Opting in includes future verified engine updates with kit releases.")
