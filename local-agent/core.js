@@ -28,7 +28,86 @@ let chatList = [];
 let activeRunsMap = {};
 let currentChatId = null;
 let currentChat = null;
+// Absolute message indexes stay stable for editing, even across page boundaries.
+// The unloaded prefix is sparse and must never be serialized as model input.
 let historyMessages = [];
+let page = null, selecting = 0;
+const transcript = document.getElementById("chat");
+const jumpLatest = document.getElementById("jump-latest");
+const nearBottom = () => transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 120;
+function updateJump() { jumpLatest.hidden = nearBottom(); }
+jumpLatest.onclick = () => scrollBottom(true);
+transcript.addEventListener("scroll", () => {
+  updateJump();
+  if (transcript.scrollTop < 100 && !nearBottom()) loadOlder();
+}, {passive:true});
+new ResizeObserver(updateJump).observe(transcript);
+
+function installPage(chat) {
+  page = chat.page || null;
+  historyMessages = new Array(page?.start || 0).concat(chat.messages || []);
+  currentChat = chat;
+}
+function historyPayload(mode) {
+  if (!page) return {messages:historyMessages, ...(mode === "run" ? {llm_messages:historyMessages.map(withSuggestion)} : {})};
+  return {history_ref:{id:currentChatId, rev:page.rev}, messages:historyMessages.slice(page.size)};
+}
+async function readHistory(cid, params = {}) {
+  const res = await agentFetch("/api/chats/" + encodeURIComponent(cid) + "?" + new URLSearchParams(params));
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error || "Cannot load conversation");
+  return result;
+}
+function detail(at, params) {
+  return readHistory(currentChatId, {at, ...params, rev:page.rev, size:page.size});
+}
+function olderButton() {
+  transcript.querySelector(".older")?.remove();
+  if (!page?.start) return;
+  const btn = document.createElement("button");
+  btn.className = "older";
+  btn.textContent = "↑ Load earlier messages";
+  btn.onclick = loadOlder;
+  transcript.prepend(btn);
+}
+async function loadOlder() {
+  const state = page;
+  if (!state?.start || state.busy) return;
+  state.busy = true;
+  try {
+    const data = await readHistory(currentChatId, {turns:20,before:state.start,rev:state.rev,size:state.size});
+    if (page !== state || transcript.scrollTop > 250) return;
+    const end = state.start;
+    const anchor = transcript.querySelector(".older")?.nextElementSibling;
+    const top = anchor?.getBoundingClientRect().top;
+    state.start = data.page.start;
+    data.messages.forEach((m,i) => historyMessages[state.start+i] = m);
+    renderHistory(null, "prepend", state.start, end);
+    if (anchor) transcript.scrollTop += anchor.getBoundingClientRect().top - top;
+    updateJump();
+  } catch (e) { if (state === page) showToast(e.message); }
+  finally { state.busy = false; }
+}
+async function finishTurn(cid, boundary, count, replaced) {
+  const fresh = await readHistory(cid, {turns:20, after:replaced ? 0 : count});
+  if (cid !== currentChatId || !boundary.isConnected) return;
+  if (replaced || !count || fresh.page.start !== count) {
+    installPage(fresh);
+    renderHistory();
+  } else {
+    const pinned = nearBottom();
+    const start = page?.start || 0;
+    currentChat = fresh;
+    page = {...fresh.page, start};
+    historyMessages.length = count;
+    for (const msg of fresh.messages) historyMessages.push(msg);
+    while (boundary.nextSibling) boundary.nextSibling.remove();
+    boundary.remove();
+    renderHistory(null, "append", count);
+    if (pinned) scrollBottom(true);
+  }
+  document.getElementById("active-title").textContent = fresh.title || "New Chat";
+}
 let currentWorkspace = "";
 let currentTreePath = ".";
 let activeRunId = null;
@@ -578,7 +657,7 @@ async function updateChatMeta(cid, patch) {
     const res = await agentFetch("/api/chats/" + encodeURIComponent(cid), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
+      body: JSON.stringify({...patch, brief:true}),
     });
     if (!res.ok) return null;
     const updated = await res.json();
@@ -679,9 +758,9 @@ async function selectChat(cid, opts = {}) {
   detachStreamOnly();
   editingMsgIdx = -1;
   try {
-    const res = await agentFetch("/api/chats/" + encodeURIComponent(cid));
-    if (!res.ok) return;
-    const chat = await res.json();
+    const ticket = ++selecting;
+    const chat = await readHistory(cid, {turns:20});
+    if (ticket !== selecting) return;
     await applyLoadedChat(chat, true);
   } catch (e) {
     showToast("Failed to load chat: " + e.message);
@@ -689,10 +768,10 @@ async function selectChat(cid, opts = {}) {
 }
 
 async function applyLoadedChat(chat, activateOnServer = true) {
+  if (!chat.page && chat.messages?.length) chat = await readHistory(chat.id, {turns:20});
   if (currentChatId !== chat.id) clearPdfs();
   currentChatId = chat.id;
-  currentChat = chat;
-  historyMessages = Array.isArray(chat.messages) ? chat.messages : [];
+  installPage(chat);
   lastCachedTokens = null;
   editingMsgIdx = -1;
 
@@ -715,7 +794,7 @@ async function applyLoadedChat(chat, activateOnServer = true) {
     await agentFetch("/api/chats/" + encodeURIComponent(chat.id), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ activate: true }),
+      body: JSON.stringify({ activate: true, brief:true }),
     }).catch(() => {});
   }
 
@@ -727,6 +806,7 @@ async function applyLoadedChat(chat, activateOnServer = true) {
   renderKvControls();
   updateBgRunBanner();
 
+  if (chat.id !== currentChatId) return;
   const run = chat.active_run;
   if (run && run.status === "running") {
     const baseCount = Number.isFinite(run.base_message_count) ? run.base_message_count : historyMessages.length;
@@ -842,7 +922,7 @@ async function saveChatKv() {
       body: JSON.stringify({
         filename,
         api_base: document.getElementById("api-base").value.trim(),
-        messages: historyMessages,
+        ...historyPayload(),
       }),
     });
     const data = await res.json();
@@ -1282,7 +1362,7 @@ async function refreshTokenCount(draft = null) {
   const status=pdfTray.querySelector(".pdf-status");
   try {
     if (!draft && pendingPdfs.length)draft=pdfMessage(inputEl.value.trim());
-    const messages=historyMessages.map(withSuggestion);
+    const messages=page ? historyMessages.slice(page.size).map(withSuggestion) : historyMessages.map(withSuggestion);
     if(draft)messages.push(draft);
     const res = await agentFetch("/api/count_tokens", {
       method: "POST",
@@ -1294,6 +1374,7 @@ async function refreshTokenCount(draft = null) {
         allow_outside_paths: document.getElementById("allow-outside").checked,
         web_enabled: document.getElementById("web-enabled").checked,
         reasoning_mode: document.getElementById("reasoning-mode").value,
+        ...(page ? {history_ref:{id:currentChatId, rev:page.rev}, suggest_reply:replyToggle.checked} : {}),
         messages: messages.map(({checkpoints,...m})=>m.images?.length ? {...m,images:m.images.map(im=>({name:im.name}))}:m),
         include_tools: true,
       }),
@@ -1359,6 +1440,7 @@ async function compactChat() {
   compactBtn.disabled = true;
   speedBadge.textContent = "Compacting...";
   speedBadge.className = "pill warn";
+  const compactId = currentChatId;
   activeRunId = "compact";
 
   try {
@@ -1373,12 +1455,15 @@ async function compactChat() {
         allow_outside_paths: document.getElementById("allow-outside").checked,
         web_enabled: document.getElementById("web-enabled").checked,
         max_ctx: serverMaxCtx || 0,
-        messages: historyMessages,
+        ...historyPayload(),
       }),
     });
     const data = await readCompactResponse(res, speedBadge);
     if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
-    historyMessages = data.messages;
+    const compacted = await readHistory(compactId, {turns:20});
+    if (compactId !== currentChatId) return;
+    installPage(compacted);
+    renderKvControls();
     lastCachedTokens = null;
     renderHistory();
     lastExactTokens = data.tokens_after;
@@ -1388,15 +1473,13 @@ async function compactChat() {
     speedBadge.textContent = `-${fmtTokens(saved)} tok (${data.elapsed_s}s)`;
     speedBadge.className = "pill ok";
     await fetchChatList();
-    if (currentChatId) {
-      const fresh = await agentFetch("/api/chats/" + encodeURIComponent(currentChatId)).then(r => r.json()).catch(() => null);
-      if (fresh) { currentChat = fresh; renderKvControls(); }
-    }
+
   } catch (err) {
     showToast("Compact failed: " + err.message, 4500);
     speedBadge.textContent = "Compact error";
     speedBadge.className = "pill err";
   } finally {
+    if (compactId !== currentChatId) return;
     activeRunId = null;
     refreshSuggestion();
     sendBtn.disabled = false;
@@ -1412,6 +1495,7 @@ function scrollBottom(force = false) {
   if (force || (chat.scrollHeight - chat.scrollTop - chat.clientHeight) < 120) {
     chat.scrollTop = chat.scrollHeight;
   }
+  updateJump();
 }
 
 function fillPrompt(txt) {
@@ -1434,6 +1518,7 @@ function startEditUser(idx) {
   if (activeRunId) return;
   editingMsgIdx = idx;
   renderHistory();
+  document.getElementById("inline-edit-ta")?.scrollIntoView({block:"center"});
 }
 
 function cancelEditUser() {
@@ -1457,12 +1542,7 @@ async function commitEditUser(idx) {
   }
 
   editingMsgIdx = -1;
-  const updatedMsg = { role: "user", content: newText };
-  if (imgs.length) updatedMsg.images = imgs;
-  historyMessages = historyMessages.slice(0, idx).concat([updatedMsg]);
-  lastCachedTokens = null;
-  await persistCurrentMessages();
-  renderHistory();
+  if (!await persistCurrentMessages(idx + 1, newText)) return;
   await launchAgentRun();
 }
 
@@ -1470,17 +1550,14 @@ async function retryLastReply() {
   if (activeRunId) return;
   let lastUserIdx = -1;
   for (let i = historyMessages.length - 1; i >= 0; i--) {
-    if (historyMessages[i].role === "user") { lastUserIdx = i; break; }
+    if (historyMessages[i]?.role === "user") { lastUserIdx = i; break; }
   }
   if (lastUserIdx < 0) return;
   const tail = historyMessages.slice(lastUserIdx + 1);
   if (tail.some(m => m.role === "tool" && (m.name === "edit_file" || m.name === "write_file" || m.name === "run_command"))) {
     if (!confirm("Retry this turn? Earlier tool edits already written to disk are not rolled back.")) return;
   }
-  historyMessages = historyMessages.slice(0, lastUserIdx + 1);
-  lastCachedTokens = null;
-  await persistCurrentMessages();
-  renderHistory();
+  if (!await persistCurrentMessages(lastUserIdx + 1)) return;
   await launchAgentRun();
 }
 
@@ -1491,11 +1568,14 @@ async function rewindToUser(idx) {
   const dropped = historyMessages.length - idx;
   if (!confirm(`Rewind before this prompt? Removes ${dropped} message(s) and restores it to the input box.`)) return;
   const prevText = target.content || "";
-  const prevImgs = Array.isArray(target.images) ? target.images.slice() : [];
-  historyMessages = historyMessages.slice(0, idx);
-  lastCachedTokens = null;
-  await persistCurrentMessages();
-  renderHistory();
+  let prevImgs = target.images || [];
+  const original = page;
+  if (page && prevImgs.length) {
+    try { prevImgs = (await detail(idx,{end:idx+1})).messages[0].images; }
+    catch (e) { showToast(e.message); return; }
+    if (original !== page) return;
+  }
+  if (!await persistCurrentMessages(idx)) return;
   if (!target.compacted && !String(prevText).startsWith("[COMPACTED CONTEXT SUMMARY")) {
     const inp = document.getElementById("user-input");
     inp.value = prevText;
@@ -1511,20 +1591,26 @@ async function rewindAfterAssistant(idx) {
   const dropped = historyMessages.length - (idx + 1);
   if (dropped <= 0) return;
   if (!confirm(`Remove ${dropped} message(s) below this reply?`)) return;
-  historyMessages = historyMessages.slice(0, idx + 1);
-  lastCachedTokens = null;
-  await persistCurrentMessages();
-  renderHistory();
+  if (!await persistCurrentMessages(idx + 1)) return;
   scheduleTokenCount(80);
 }
 
-async function persistCurrentMessages() {
-  if (!currentChatId) return;
-  const updated = await updateChatMeta(currentChatId, { messages: historyMessages });
-  if (updated) {
-    currentChat = updated;
+async function persistCurrentMessages(n, edited) {
+  const cid = currentChatId;
+  if (!cid) return false;
+  imageObserver.disconnect();
+  const patch = page ? {truncate:n, base:{id:cid,rev:page.rev}, edited} : {messages:historyMessages.slice(0,n)};
+  if (!page && edited !== undefined) patch.messages[n-1] = {...patch.messages[n-1],content:edited};
+  try {
+    if (!await updateChatMeta(cid,patch)) throw Error("History changed or could not be saved. Reopen this chat.");
+    const fresh = await readHistory(cid,{turns:20});
+    if (currentChatId !== cid) return false;
+    installPage(fresh);
+    lastCachedTokens = null;
     renderKvControls();
-  }
+    renderHistory();
+    return true;
+  } catch(e) { showToast(e.message); return false; }
 }
 
 // ===================== F5-SAFE STREAMING ENGINE =====================
@@ -1638,6 +1724,12 @@ async function sendMessage() {
 
   const userMsg = { role: "user", content: draft ? draft.content : text };
   if (attached.length) userMsg.images = attached;
+  const retry = transcript.querySelector('button[onclick="retryLastReply()"]');
+  if (retry) {
+    const idx = historyMessages.length-1;
+    retry.textContent = "Rewind here";
+    retry.setAttribute("onclick","rewindAfterAssistant("+idx+")");
+  }
   historyMessages.push(userMsg);
   refreshSuggestion();
 
@@ -1681,8 +1773,7 @@ async function launchAgentRun() {
           ? parseFloat(document.getElementById("temp").value) : STUDIO_DEFAULTS.defaultTemp,
         extra_sys: extraSysRaw,
         extra_sys_llm: extraSysLlm,
-        messages: historyMessages,
-        llm_messages: historyMessages.map(withSuggestion),
+        ...historyPayload("run"),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -1719,6 +1810,9 @@ async function attachToRun(runId, chatId) {
   const speedBadge = document.getElementById("speed-badge");
   const suggestOn = replyToggle.checked;
 
+  const boundary = document.createComment("live turn");
+  chat.append(boundary);
+  const baseCount = historyMessages.length;
   const scripts = scriptStream();
   let curStepCard = null;
   let curThinkBuf = "";
@@ -1744,7 +1838,7 @@ async function attachToRun(runId, chatId) {
   }
 
   try {
-    const res = await agentFetch(`/api/agent/stream?run_id=${encodeURIComponent(runId)}&after=0`, {
+    const res = await agentFetch(`/api/agent/stream?run_id=${encodeURIComponent(runId)}&after=0&brief=1`, {
       signal: myAbort.signal,
     });
     if (!res.ok) throw new Error("Stream HTTP " + res.status);
@@ -2000,12 +2094,9 @@ async function attachToRun(runId, chatId) {
             activeRunId = null;
             streamAbortCtrl = null;
             try {
-              const fresh = await agentFetch("/api/chats/" + encodeURIComponent(chatId)).then(r => r.json());
-              currentChat = fresh;
-              historyMessages = Array.isArray(fresh.messages) ? fresh.messages : historyMessages;
-              document.getElementById("active-title").textContent = fresh.title || "New Chat";
-            } catch {}
-            renderHistory();
+              await finishTurn(chatId, boundary, baseCount, ev.replaced);
+            } catch (e) { showToast(e.message); }
+            if (currentChatId !== chatId) return;
             setIdleControls(finalStatusText || "Done", finalStatusClass);
             scheduleTokenCount(120);
             fetchChatList();
@@ -2035,7 +2126,14 @@ async function attachToRun(runId, chatId) {
 
 // ===================== EXPORT / IMPORT =====================
 
-function exportSession() {
+async function exportSession() {
+  const cid = currentChatId;
+  let messages = historyMessages;
+  if (page) {
+    try { messages = (await readHistory(cid)).messages; }
+    catch (e) { showToast(e.message); return; }
+    if (cid !== currentChatId) return;
+  }
   const name = (currentChat?.title || "local_agent_chat").replace(/[^a-z0-9_-]+/gi, "_").slice(0, 48);
   const blob = new Blob([JSON.stringify({
     title: currentChat?.title || "Chat",
@@ -2043,7 +2141,7 @@ function exportSession() {
     reasoning_mode: document.getElementById("reasoning-mode").value,
     temperature: parseFloat(document.getElementById("temp").value),
     extra_sys: document.getElementById("extra-sys").value,
-    messages: historyMessages,
+    messages,
   }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

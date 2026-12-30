@@ -5,14 +5,66 @@ function decorateCard(element, kind, details) {
   return element;
 }
 
-function renderHistory(overrideMsgs = null) {
+const imageJobs = new WeakMap();
+const imageObserver = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!isIntersecting) continue;
+    imageObserver.unobserve(target);
+    imageJobs.get(target)?.();
+  }
+}, {root:document.getElementById("chat"), rootMargin:"300px"});
+
+function lazyImage(img, im, idx) {
+  imageJobs.set(img, async () => {
+    if (!img.isConnected) return;
+    try {
+      const url = im.dataUrl || (await detail(idx,{image:im.imageIndex})).dataUrl;
+      if (/^data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,/i.test(url)) img.src = url;
+      else img.alt = "Unsupported image";
+    } catch (e) { img.alt = e.message; }
+  });
+  imageObserver.observe(img);
+}
+
+async function renderSteps(target, list, first, end) {
+  if (target.dataset.loaded) return;
+  target.dataset.loaded = "1";
+  try {
+    const rows = page ? (await detail(first,{end})).messages : list.slice(first,end);
+    if (page && !target.isConnected) return;
+    target.replaceChildren();
+    const args = new Map();
+    rows.forEach((m, j) => {
+      if (m.role === "assistant") {
+        for (const tc of m.tool_calls || []) {
+          const raw = tc.function?.arguments;
+          try { args.set(tc.id, typeof raw === "string" ? JSON.parse(raw) : raw); } catch {}
+        }
+        target.append(makeAssistantCard(m.content,m.think,m.stats,m.tool_calls,first+j,false,false));
+      } else if (m.role === "tool") {
+        const input = m.args && Object.keys(m.args).length ? m.args : args.get(m.tool_call_id);
+        target.append(makeToolResultCard(m.name || "tool",m.content,m.ok !== false,m.denied,input,m.stats));
+      }
+    });
+  } catch (e) {
+    delete target.dataset.loaded;
+    const retry = document.createElement("button");
+    retry.textContent = "Retry loading steps";
+    retry.onclick = () => renderSteps(target,list,first,end);
+    target.replaceChildren(e.message,retry);
+  }
+}
+
+function renderHistory(overrideMsgs = null, mode="reset", from=page?.start || 0, end=null) {
   refreshSuggestion();
   const list = overrideMsgs || historyMessages;
-  const chat = document.getElementById("chat");
+  const root = document.getElementById("chat");
+  const chat = document.createDocumentFragment();
+  if (mode === "reset") imageObserver.disconnect();
   if (!list.length) {
     const modelName = document.getElementById("model-select").value || STUDIO_DEFAULTS.defaultModel;
     const wsName = currentWorkspace.split(/[\\/]/).filter(Boolean).pop() || currentWorkspace || "workspace";
-    chat.innerHTML = `
+    root.innerHTML = `
       <div class="empty-hero">
         <div class="hero-icon">
           <svg class="ic" style="width:22px;height:22px;" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -38,61 +90,58 @@ function renderHistory(overrideMsgs = null) {
           </button>
         </div>
       </div>`;
-    return;
+    updateJump(); return;
   }
 
-  chat.innerHTML = "";
-  // Recover tool arguments from assistant tool_calls for any historical tool messages lacking m.args
-  const tcArgsById = {};
-  list.forEach(m => {
-    if (m.role === "assistant" && Array.isArray(m.tool_calls)) {
-      m.tool_calls.forEach(tc => {
-        if (!tc || !tc.id) return;
-        const raw = tc.function?.arguments;
-        try {
-          const parsed = typeof raw === "string" && raw.trim() ? JSON.parse(raw) : (raw && typeof raw === "object" ? raw : {});
-          if (parsed && typeof parsed === "object") tcArgsById[tc.id] = parsed;
-        } catch {}
-      });
-    }
-  });
-  // Only fold a sequence once it has an actual answer. Keep interrupted work visible.
-  let pending = [], steps = 0, failures = 0;
-  function flushSteps(completed) {
-    if (!pending.length) return;
-    let target = chat;
+  let first = -1, steps = 0, failures = 0;
+  function flushSteps(completed, until) {
+    if (first < 0) return;
+    const begin = first;
+    const target = document.createElement("div");
+    target.className = "step-list";
+    const load = () => renderSteps(target,list,begin,until);
     if (completed) {
       const group = document.createElement("details");
       group.className = "step-history";
       group.open = !collapseSteps.checked;
       const label = document.createElement("summary");
-      const n = steps || pending.length;
+      const n = steps || until-begin;
       label.textContent = n + (n === 1 ? " step" : " steps") +
         (failures ? " · " + failures + " failed or denied" : "");
-      target = document.createElement("div");
-      target.className = "step-list";
       group.append(label, target);
+      group.ontoggle = () => { if (group.open) load(); };
       chat.appendChild(group);
+    } else {
+      target.classList.add("unfinished");
+      chat.append(target);
+      load();
     }
-    for (const card of pending) target.appendChild(card);
-    pending = [];
+    first = -1;
     steps = failures = 0;
   }
   const lastIdx = list.length - 1;
-  list.forEach((m, idx) => {
+  end ??= list.length;
+  for (let idx=from; idx<end; idx++) {
+    const m = list[idx];
+    if (!m) continue;
     if (m.role === "user") {
-      flushSteps(false);
-      for (const cp of Array.isArray(m.checkpoints) ? m.checkpoints : []) {
-        if (!Array.isArray(cp?.messages)) continue;
+      flushSteps(false,idx);
+      for (const [archive,cp] of (m.checkpoints || []).entries()) {
         const panel = document.createElement("details");
         panel.className = "tool-card";
         const title = document.createElement("summary");
         title.className = "tool-head";
-        title.textContent = "▸ Previous conversation · " + cp.messages.length + " messages · " + fmtTokens(cp.tokens) + " tokens";
+        title.textContent = "▸ Previous conversation · " + (cp.count ?? cp.messages.length) + " messages · " + fmtTokens(cp.tokens) + " tokens";
         panel.append(title);
-        panel.addEventListener("toggle", () => {
+        panel.addEventListener("toggle", async () => {
           if (!panel.open || panel.childElementCount > 1) return;
-          for (const old of cp.messages) {
+          if (panel.dataset.loading) return;
+          panel.dataset.loading = "1";
+          let archived;
+          try { archived = cp.messages || (await detail(idx,{archive})).messages; }
+          catch (e) { showToast(e.message); return; }
+          finally { delete panel.dataset.loading; }
+          for (const old of archived) {
             const row = document.createElement("details");
             row.className = "tool-body";
             const head = document.createElement("summary");
@@ -110,22 +159,25 @@ function renderHistory(overrideMsgs = null) {
     } else if (m.role === "assistant") {
       const isFinalTurn = idx === lastIdx && (!m.tool_calls || !m.tool_calls.length);
       const canRewindAfter = (!m.tool_calls || !m.tool_calls.length) && idx < lastIdx;
-      const card = makeAssistantCard(m.content, m.think, m.stats, m.tool_calls, idx, isFinalTurn, canRewindAfter);
       if (m.tool_calls?.length) {
         steps++;
-        pending.push(card);
+        if (first < 0) first = idx;
       } else {
-        flushSteps(!!String(m.content || "").trim());
-        chat.appendChild(card);
+        flushSteps(!!String(m.content || "").trim(),idx);
+        chat.appendChild(makeAssistantCard(m.content,m.think,m.stats,m.tool_calls,idx,isFinalTurn,canRewindAfter));
       }
     } else if (m.role === "tool") {
-      const resolvedArgs = (m.args && Object.keys(m.args).length) ? m.args : (tcArgsById[m.tool_call_id] || null);
       if (m.ok === false || m.denied) failures++;
-      pending.push(makeToolResultCard(m.name || "tool", m.content, m.ok !== false, m.denied, resolvedArgs, m.stats));
+      if (first < 0) first = idx;
     }
-  });
-  flushSteps(false);
-  scrollBottom(true);
+  }
+  flushSteps(false,end);
+  if (mode === "prepend") root.prepend(chat);
+  else if (mode === "append") root.append(chat);
+  else root.replaceChildren(chat);
+  if (mode !== "append") olderButton();
+  if (mode === "reset") scrollBottom(true);
+  else updateJump();
 }
 
 function makeUserCard(content, compacted = false, images = [], idx = -1) {
@@ -151,7 +203,7 @@ function makeUserCard(content, compacted = false, images = [], idx = -1) {
   if (pdfHistory) images = originals.filter(im=>!im.pdfMarker);
   if (Array.isArray(images) && images.length) {
     imgsHtml = `<div class="msg-imgs">` + images.map(im =>
-      `<img src="${im.dataUrl}" alt="${esc(im.name || 'image')}" title="${esc(im.name || 'image')}" onclick="openLightbox(this.src)">`
+      `<img loading="lazy" alt="${esc(im.name || 'image')}" title="${esc(im.name || 'image')}" onclick="openLightbox(this.src)">`
     ).join("") + `</div>`;
   }
 
@@ -179,6 +231,7 @@ function makeUserCard(content, compacted = false, images = [], idx = -1) {
       `</div>`
     : "";
   el.innerHTML = `<div class="msg-head"><span class="msg-role">You</span>${actions}</div>${imgsHtml}<div class="msg-body">${renderMarkdown(pdfHistory ? content.slice(0,pdfAt) : content)}</div>`;
+  el.querySelectorAll(".msg-imgs img").forEach((img,j) => lazyImage(img,images[j],idx));
   if (pdfHistory) {
     const details=document.createElement("details");
     details.className="pdf-history";
@@ -192,13 +245,13 @@ function makeUserCard(content, compacted = false, images = [], idx = -1) {
       const pre=document.createElement("pre");
       let cursor=pdfAt;
       for(const im of originals){
-        if(!im.pdfMarker || !/^data:image\/(?:png|jpeg|webp);base64,/.test(im.dataUrl))continue;
+        if(!im.pdfMarker)continue;
         const pos=content.indexOf(im.pdfMarker+"\n",cursor);
         if(pos<0)continue;
         const end=pos+im.pdfMarker.length+1;
         pre.append(content.slice(cursor,end));cursor=end;
-        const thumb=new Image();thumb.loading="lazy";thumb.width=155;thumb.alt=im.name;thumb.src=im.dataUrl;
-        thumb.onclick=()=>openLightbox(im.dataUrl);pre.append(thumb,"\n");
+        const thumb=new Image();thumb.loading="lazy";thumb.width=155;thumb.alt=im.name;lazyImage(thumb,im,idx);
+        thumb.onclick=()=>openLightbox(thumb.src);pre.append(thumb,"\n");
       }
       pre.append(content.slice(cursor));
       details.append(pre);

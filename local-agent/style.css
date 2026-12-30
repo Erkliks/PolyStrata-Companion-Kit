@@ -273,6 +273,12 @@
     display: flex; flex-direction: column; gap: 14px;
   }
 
+  .jump-anchor { position:relative; height:0; flex:none; z-index:3; }
+  #jump-latest { position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+    background:var(--surface); border-radius:20px; box-shadow:0 2px 12px #0005; white-space:nowrap; }
+  #jump-latest[hidden] { display:none; }
+  #chat > .older { flex:none; margin:0 auto; font-size:12px; }
+  #chat .msg-imgs img:not([src]), #chat .pdf-history img:not([src]) { min-height:80px; }
   /* Empty state */
   .empty-hero {
     margin: auto; max-width: 640px; width: 100%;
@@ -638,3 +644,5 @@
 .pdf-note { flex-basis:100%; overflow-wrap:anywhere; }
 .pdf-status { padding:2px; color:var(--text); font-variant-numeric:tabular-nums; }
 .pdf-history pre { white-space:pre-wrap; max-height:300px; overflow:auto; }
+
+  .step-list.unfinished { display:flex; flex-direction:column; gap:14px; flex:none; }

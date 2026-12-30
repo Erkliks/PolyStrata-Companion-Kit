@@ -421,15 +421,161 @@ def create_chat(
     return save_chat(chat)
 
 
+def _stamp(path):
+    stat = path.stat()
+    return [stat.st_mtime_ns, stat.st_size, stat.st_ino]
+
+
+# Only one parsed transcript stays resident. Readers must treat it as immutable.
+_snapshot = None
+
+
+def _revision(messages):
+    digest = hashlib.sha256()
+    for message in messages:
+        digest.update(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode())
+    return digest.hexdigest()
+
+
+def _snapshot_locked(cid):
+    global _snapshot
+    path = _chat_path(cid)
+    key = path, _stamp(path)
+    if not _snapshot or _snapshot[0] != key:
+        chat = load_chat_unlocked(cid)
+        _snapshot = key, chat, _revision(chat["messages"])
+    return _snapshot[1:]
+
+
+def _project(m):
+    if m.get("role") == "tool" or m.get("tool_calls"):
+        item = {k:m[k] for k in ("role","name","ok","denied") if k in m}
+        if m.get("tool_calls"):
+            item["tool_calls"] = [{}]
+        return item
+    item = dict(m)
+    if m.get("images"):
+        item["images"] = [dict(name=im.get("name"), pdfMarker=im.get("pdfMarker"), imageIndex=j)
+                          for j, im in enumerate(m["images"])]
+    if m.get("checkpoints"):
+        item["checkpoints"] = [dict(count=len(cp.get("messages") or []), tokens=cp.get("tokens"))
+                               for cp in m["checkpoints"]]
+    return item
+
+
+def chat_view(cid, query):
+    with CHAT_LOCK:
+        chat, rev = _snapshot_locked(cid)
+    msgs = chat["messages"]
+    total = len(msgs)
+    # Older pages and lazy resources remain valid after new turns are appended.
+    if "rev" in query and query["rev"] != rev:
+        n = int(query["size"])
+        if not 0 <= n < total or query["rev"] != _revision(msgs[:n]):
+            raise ValueError("History changed. Reopen this chat.")
+    if "at" in query:
+        i = int(query["at"])
+        if not 0 <= i < total:
+            raise ValueError("Invalid history position.")
+        if "archive" in query:
+            archived = msgs[i]["checkpoints"][int(query["archive"])]["messages"]
+            return {"messages": [{k:m[k] for k in ("role","name","content","think","tool_calls") if k in m}
+                                 for m in archived]}
+        if "image" in query:
+            return {"dataUrl": msgs[i]["images"][int(query["image"])]["dataUrl"]}
+        end = int(query["end"])
+        if not i < end <= total:
+            raise ValueError("Invalid step range.")
+        return {"messages": msgs[i:end]}
+    end = int(query.get("before", total))
+    if not 0 <= end <= total:
+        raise ValueError("Invalid page boundary.")
+    # A completed stream normally needs just the new assistant/tool suffix.
+    tail = int(query.get("after", 0))
+    start = tail if 0 < tail <= end else end
+    turns = 0
+    while start and start != tail:
+        start -= 1
+        if msgs[start].get("role") == "user":
+            turns += 1
+            if turns == 20:
+                break
+    out = dict(chat, messages=[_project(msgs[i]) for i in range(start, end)],
+               page=dict(start=start, size=total, rev=rev))
+    out["kv"] = enrich_kv_status(chat)
+    out["active_run"] = _active_run_summary(cid)
+    return out
+
+
+def _check_ref(ref, cid, rev):
+    if ref["id"] != cid or ref["rev"] != rev:
+        raise ValueError("History changed. Reopen this chat before continuing.")
+
+
+def _expand_history(req, path):
+    ref = req.get("history_ref")
+    if not ref:
+        return req
+    cid = ref["id"]
+    if path not in ("/api/count_tokens", "/api/compact", "/api/agent/run", f"/api/chats/{cid}/kv/save"):
+        raise ValueError("Unexpected history reference.")
+    with CHAT_LOCK:
+        chat, rev = _snapshot_locked(cid)
+        _check_ref(ref, req.get("chat_id",cid), rev)
+        history = chat["messages"] + (req.get("messages") or [])
+    req["messages"] = history
+    if path in ("/api/count_tokens", "/api/agent/run"):
+        llm = []
+        for m in history:
+            item = {k:v for k,v in m.items() if k != "checkpoints"}
+            if req.get("suggest_reply") and m.get("role") == "assistant" and not m.get("tool_calls") and m.get("content"):
+                suffix = m.get("replySuffix") or ""
+                match = re.fullmatch(r"\s*\[\[NEXT:[ \t]*([^\r\n\[\]<>]{1,110})\]\]\s*", suffix, re.I)
+                draft = " ".join(match[1].split()) if match else ""
+                if draft and len(draft.split()) <= 12 and not draft.startswith("/") and draft.lower() != "short reply here":
+                    item["content"] += suffix
+            if path == "/api/count_tokens" and item.get("images"):
+                item["images"] = [{"name": im.get("name")} for im in item["images"]]
+            llm.append(item)
+        req["llm_messages" if path == "/api/agent/run" else "messages"] = llm
+    return req
+
+
+def _indexed_summary(p):
+    import agent_saves
+    path = _chat_path(p.stem)
+    stamp = _stamp(path)
+    cache = path.with_suffix(".summary")
+    try:
+        if cache.is_symlink():
+            raise ValueError()
+        entry = json.loads(cache.read_bytes())
+        if entry["stamp"] == stamp:
+            item = entry["item"]
+            kv = agent_saves.inspect_chat_kv(entry["kv"])
+            if all(bool(kv.get(k)) == item["kv"][k] for k in ("valid","exists")):
+                item["active_run"] = _active_run_summary(p.stem)
+                item["kv"]["warm_in_slot"] = LAST_SLOT_CHAT_ID == p.stem
+                return item
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    chat = load_chat_unlocked(p.stem)
+    item = chat_summary(chat)
+    try:
+        if not cache.is_symlink():
+            _atomic_write_json(cache, dict(stamp=stamp, item=item, kv=chat.get("kv") or {}))
+    except OSError:
+        pass
+    return item
+
+
 def list_chats() -> list[dict]:
     CHATS_DIR.mkdir(parents=True, exist_ok=True)
     items = []
     with CHAT_LOCK:
         for p in CHATS_DIR.glob("chat_*.json"):
             try:
-                raw = json.loads(p.read_text(encoding="utf-8-sig"))
-                chat = _normalize_chat(raw, fallback_id=p.stem)
-                items.append(chat_summary(chat))
+                items.append(_indexed_summary(p))
             except Exception:
                 continue
     items.sort(key=lambda c: (0 if c["pinned"] else 1, -float(c["updated_at"])))
@@ -451,6 +597,12 @@ def delete_chat(cid: str, delete_kv: bool = False) -> dict:
         except Exception:
             pass
         p.unlink(missing_ok=True)
+        try:
+            p.with_suffix(".summary").unlink(missing_ok=True)
+        except OSError:
+            pass
+        global _snapshot
+        _snapshot = None
     return {"ok": True, "id": cid, "kv_deleted": kv_deleted}
 
 
@@ -1385,7 +1537,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
     def _read_json(self) -> dict:
         length = int(self.headers.get("Content-Length", "0") or 0)
         raw = self.rfile.read(length) if length > 0 else b"{}"
-        return json.loads(raw.decode("utf-8"))
+        return _expand_history(json.loads(raw.decode("utf-8")), urlparse(self.path).path)
 
     def do_OPTIONS(self):
         if not self._is_local_origin():
@@ -1491,6 +1643,10 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         if m_chat:
             cid = m_chat.group(1)
             try:
+                query = parse_qs(parsed.query)
+                if "turns" in query or "at" in query:
+                    self._send_json(200, chat_view(cid, {k:v[0] for k,v in query.items()}))
+                    return
                 chat = load_chat(cid)
                 out = dict(chat)
                 out["kv"] = enrich_kv_status(chat)
@@ -1522,7 +1678,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
             if not run:
                 self._send_json(404, {"error": "Run not found or expired."})
                 return
-            self._stream_agent_run(run, start_idx=after)
+            self._stream_agent_run(run, start_idx=after, brief=qs.get("brief") == ["1"])
             return
 
         if path == "/api/files":
@@ -1815,7 +1971,22 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
             try:
                 req = self._read_json()
                 with CHAT_LOCK:
-                    chat = load_chat_unlocked(cid)
+                    activate_only = set(req) <= {"activate","brief"}
+                    if activate_only or "truncate" in req:
+                        snapshot, rev = _snapshot_locked(cid)
+                        chat = dict(snapshot)
+                        if "truncate" in req:
+                            _check_ref(req["base"], cid, rev)
+                            n = int(req["truncate"])
+                            if not 0 <= n <= len(chat["messages"]):
+                                raise ValueError("Invalid rewind position.")
+                            req["messages"] = chat["messages"][:n]
+                            if "edited" in req:
+                                if not n or req["messages"][-1]["role"] != "user":
+                                    raise ValueError("Invalid edit.")
+                                req["messages"][-1] = dict(req["messages"][-1], content=str(req["edited"]))
+                    else:
+                        chat = load_chat_unlocked(cid)
                     if "title" in req and isinstance(req["title"], str):
                         t = req["title"].strip()
                         if t:
@@ -1845,7 +2016,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                         chat["updated_at"] = time.time()
                     elif req.get("touch"):
                         chat["updated_at"] = time.time()
-                    chat = save_chat_unlocked(chat)
+                    if not activate_only:
+                        chat = save_chat_unlocked(chat)
                 if req.get("activate"):
                     with STATE_LOCK:
                         CONFIG["last_chat_id"] = cid
@@ -1853,6 +2025,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                             CONFIG["workspace"] = chat["workspace"]
                         save_config(CONFIG)
                 out = dict(chat)
+                if req.get("brief"):
+                    out.pop("messages", None)
                 out["kv"] = enrich_kv_status(chat)
                 out["active_run"] = _active_run_summary(cid)
                 self._send_json(200, out)
@@ -2426,6 +2600,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                 with STATE_LOCK:
                     LAST_SLOT_CHAT_ID = None
             if live:
+                if req.get("history_ref"):
+                    result = {k:v for k,v in result.items() if k != "messages"}
                 self._emit_sse(dict(type="compact_result", result=result))
             else:
                 self._send_json(200, result)
@@ -2467,7 +2643,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
 
-    def _stream_agent_run(self, run: AgentRun, start_idx: int = 0) -> None:
+    def _stream_agent_run(self, run: AgentRun, start_idx: int = 0, brief: bool = False) -> None:
         self._begin_events()
         idx = max(0, start_idx)
         while True:
@@ -2484,6 +2660,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                     idx = len(run.events)
                 finished = (run.finished_at is not None and idx >= len(run.events))
             for ev in batch:
+                if brief and ev.get("type") == "run_done":
+                    ev = {"type":"run_done", "replaced":"replaced_history" in ev}
                 if not self._emit_sse(ev):
                     # Browser disconnected (e.g. F5) — do NOT cancel the background run!
                     return
@@ -2525,7 +2703,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         chat_obj = None
         if chat_id:
             try:
-                chat_obj = load_chat(chat_id)
+                with CHAT_LOCK:
+                    chat_obj, _ = _snapshot_locked(chat_id)
                 if os.path.isdir(chat_obj.get("workspace", "")):
                     workspace = chat_obj["workspace"]
             except Exception:
@@ -2558,7 +2737,10 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         if chat_id:
             try:
                 with CHAT_LOCK:
-                    c = load_chat_unlocked(chat_id)
+                    original, rev = _snapshot_locked(chat_id)
+                    c = dict(original)
+                    if req.get("history_ref"):
+                        _check_ref(req["history_ref"], chat_id, rev)
                     c["messages"] = history
                     c["workspace"] = workspace
                     c["reasoning_mode"] = reasoning_mode
@@ -2571,8 +2753,9 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                     if os.path.isdir(workspace):
                         CONFIG["workspace"] = workspace
                     save_config(CONFIG)
-            except Exception:
-                pass
+            except Exception as e:
+                self._send_json(409, {"error": str(e)})
+                return
 
         run = AgentRun(run_id, chat_id, max_steps, base_message_count=len(history))
         with STATE_LOCK:

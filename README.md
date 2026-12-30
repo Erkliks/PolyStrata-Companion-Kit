@@ -1,8 +1,14 @@
-# PolyStrata Companion Kit v1.2.2
+# PolyStrata Companion Kit v1.2.3
 
-Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.2 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.2/PolyStrata-Companion-Kit-v1.2.2.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.3 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.3/PolyStrata-Companion-Kit-v1.2.3.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
 
-## New in 1.2.2
+## New in 1.2.3
+
+Local Agent opens the latest 20 turns. Scroll up for earlier turns in groups of 20, or use **Jump to latest** to return. Expanding completed steps and previous conversations loads their details. Images load near the viewport. New replies keep earlier cards in place.
+
+The sidebar builds a small .summary index beside each chat on first use. It contains a short preview and metadata. The original JSON remains authoritative. Opening a chat for the first time still reads its JSON on the server. Paging only affects the display. Model context, compaction, KV saves and full exports still use the conversation on disk.
+
+## Hardware selection (1.2.2)
 
 The launcher selects a runtime, model quant and context menu using the GPU series, architecture, dedicated VRAM and physically installed RAM. Shared GPU memory is excluded. It uses firmware or the installed memory modules to measure RAM.
 
