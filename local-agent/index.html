@@ -103,7 +103,7 @@
           <textarea id="user-input" rows="1" placeholder="Message Local Agent... (Enter to send, Shift+Enter for newline, Ctrl+V to paste image)"></textarea>
           <div class="composer-bar">
             <div class="composer-left">
-              <button class="ghost icon-btn" onclick="document.getElementById('img-file').click()" title="Attach PDFs, images or text files">
+              <button class="ghost icon-btn" onclick="document.getElementById('img-file').click()" title="Attach DOCX, XLSX, PPTX, PDFs, images or text files">
                 <svg class="ic" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               </button>
               <input type="file" id="img-file" multiple style="display:none" onchange="handleDroppedFiles(event.target.files); event.target.value='';">
@@ -181,7 +181,7 @@
 
         <div class="card">
           <details><summary style="cursor:pointer">PDF &amp; vision limits</summary>
-          <div style="display:grid;gap:7px;margin-top:12px"><label class="hint" for="limit-rendered_mib">Rendered PDF images (MiB)</label><input id="limit-rendered_mib" type="number" value="224" min="1" max="2147483647" step="1" required>
+          <div style="display:grid;gap:7px;margin-top:12px"><label class="hint" for="limit-rendered_mib">Rendered document images (MiB)</label><input id="limit-rendered_mib" type="number" value="224" min="1" max="2147483647" step="1" required>
 <label class="hint" for="limit-pdf_mib">PDF input per file (MiB)</label><input id="limit-pdf_mib" type="number" value="128" min="1" max="2147483647" step="1" required>
 <label class="hint" for="limit-body_mib">STRATA_MAX_BODY_MIB</label><input id="limit-body_mib" type="number" value="256" min="1" max="2147483647" step="1" required>
 <label class="hint" for="limit-vision_tokens">vision.max_tokens per image</label><input id="limit-vision_tokens" type="number" value="512" min="1" max="2147483647" step="1" required>

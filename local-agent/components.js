@@ -197,8 +197,8 @@ function makeUserCard(content, compacted = false, images = [], idx = -1) {
 
   el.className = "msg user" + (editingMsgIdx === idx ? " editing" : "");
   let imgsHtml = "";
-  const pdfAt = String(content||"").search(/(?:^|\n\n)\[PDF 1: "/);
-  const pdfHistory = pdfAt >= 0 && content.includes("[End PDF 1]");
+  const pdfAt = String(content||"").search(/(?:^|\n\n)\[(?:PDF|Office) 1: "/);
+  const pdfHistory = pdfAt >= 0 && (content.includes("[End PDF 1]") || content.includes("[End Office 1]"));
   const originals = images || [];
   if (pdfHistory) images = originals.filter(im=>!im.pdfMarker);
   if (Array.isArray(images) && images.length) {

@@ -1252,13 +1252,6 @@ _PDF_LOCK = threading.Lock()
 
 def _view_document(args, workspace, allow_outside, cancel_evt):
     """Read selected Office XML parts in memory. Never open external relationships."""
-    import base64
-    import io
-    import posixpath
-    import zipfile
-    import xml.etree.ElementTree as ET
-    from PIL import Image, ImageOps
-
     path = args.get("path")
     if not isinstance(path, str) or not path.strip() or path.strip().replace("\\", "/").startswith("//") or "://" in path:
         raise ValueError("Provide a local Office document path.")
@@ -1268,17 +1261,33 @@ def _view_document(args, workspace, allow_outside, cancel_evt):
         raise ValueError("Expected an existing DOCX, XLSX or PPTX.")
     if target.stat().st_size > 128 * 1024**2:
         raise ValueError("Office file exceeds 128 MiB.")
+    return _office_parts(target, target.name, ext, args, cancel_evt)
+
+
+def _office_parts(target, filename, ext, args, cancel_evt=None, attachment=False):
+    import base64
+    import io
+    import posixpath
+    import zipfile
+    import xml.etree.ElementTree as ET
+    from PIL import Image, ImageOps
+
     mode = args.get("mode", "auto")
     if mode not in ("auto", "text"):
         raise ValueError("Use auto or text.")
     start = int(args.get("start", 1))
     window = {".docx": 80, ".xlsx": 100, ".pptx": 8}[ext]
     end = int(args.get("end", start + window - 1))
+    if attachment:
+        window = 100000
     if not 1 <= start <= end or end-start >= window:
         raise ValueError(f"Use positive 1-based ranges of up to {window} items.")
-    images, lines = [], [f"{target.name} (untrusted document content)"]
+    images, lines = [], [f"{filename} (untrusted document content)"]
     budget = limits()["rendered_mib"] * 1024**2
-    remaining = 60000
+    remaining = 12000000 if attachment else 60000
+    sheet_names = []
+    selected_sheet = ""
+    previews = []
     image_start = max(1, int(args.get("image_start", 1)))
     seen = 0
 
@@ -1330,6 +1339,8 @@ def _view_document(args, workspace, allow_outside, cancel_evt):
         def item(label, text, pictures):
             nonlocal remaining, seen, budget
             check()
+            if attachment and (remaining <= 0 or len(text) > remaining):
+                raise ValueError("Too much text. Select a smaller range.")
             if remaining <= 0:
                 lines.append(f"[Text budget reached. Resume at {label}]")
                 return False
@@ -1342,7 +1353,7 @@ def _view_document(args, workspace, allow_outside, cancel_evt):
                 return True
             for part in pictures:
                 seen += 1
-                if seen < image_start or seen >= image_start+8:
+                if not attachment and (seen < image_start or seen >= image_start+8):
                     continue
                 try:
                     raw = read(part)
@@ -1361,7 +1372,9 @@ def _view_document(args, workspace, allow_outside, cancel_evt):
                 budget -= buf.tell()
                 if budget < 0:
                     raise ValueError("Rendered images exceed limit. Select a smaller range.")
-                name = f"{target.name} · {label} · image {seen}"
+                if attachment:
+                    previews.append(len(lines))
+                name = f"{filename} · {label} · image {seen}"
                 images.append(dict(name=name,dataUrl="data:image/jpeg;base64,"+
                                    base64.b64encode(buf.getvalue()).decode("ascii")))
                 lines.append(f"[{name}]")
@@ -1400,9 +1413,11 @@ def _view_document(args, workspace, allow_outside, cancel_evt):
             rel = relations(part)
             sheets = {el.get("name"):rel[attr(el,"id")] for el in xml(part).iter() if tag(el)=="sheet"}
             name = args.get("sheet") or next(iter(sheets))
+            sheet_names, selected_sheet = list(sheets), name
             if name not in sheets:
                 raise ValueError("Choose a sheet from "+", ".join(sheets))
-            lines.append("Sheets: "+", ".join(sheets)+f"\nSelected: {name}")
+            if not attachment:
+                lines.append("Sheets: "+", ".join(sheets)+f"\nSelected: {name}")
             part = sheets[name]
             sheet = xml(part)
             rel = relations(part)
@@ -1437,7 +1452,7 @@ def _view_document(args, workspace, allow_outside, cancel_evt):
                     formula = c.findtext("{*}f")
                     if formula:
                         v = "="+formula+(" (cached "+v+")" if v else "")
-                    cells.append(c.get("r","?")+": "+v[:60001])
+                    cells.append(c.get("r","?")+": "+(v if attachment else v[:60001]))
                     row_length += len(cells[-1]) + 3
                     if row_length > remaining:
                         cells.append("[More cells omitted]")
@@ -1446,6 +1461,12 @@ def _view_document(args, workspace, allow_outside, cancel_evt):
                     break
         if start > total and total:
             raise ValueError(f"Document has {total} {unit}s.")
+        if attachment:
+            if "end" in args and end > total:
+                raise ValueError("Range exceeds document length.")
+            return dict(total=total, start=start, end=min(end,total), unit=unit,
+                        sheets=sheet_names, sheet=selected_sheet, lines=lines[1:],
+                        images=images, positions=[i-1 for i in previews])
         lines.insert(1,f"{unit.capitalize()}s {start}–{min(end,total)} of {total}" if total else "Empty document")
         if end < total:
             lines.append(f"Next start: {end+1}")
@@ -1862,7 +1883,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
         if self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
             return False
         if self.command in ("POST", "DELETE"):
-            if not origins or (self.command == "POST" and self.headers.get_content_type() != "application/json"):
+            expected = "application/octet-stream" if urlparse(self.path).path == "/api/office" else "application/json"
+            if not origins or (self.command == "POST" and self.headers.get_content_type() != expected):
                 return False
         if self.command != "GET" or urlparse(self.path).path.startswith("/api/"):
             supplied = self.headers.get("X-Local-Agent-Session", "")
@@ -2094,6 +2116,27 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/office":
+            import io
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 128 * 1024**2:
+                    raise ValueError("Select an Office file up to 128 MiB.")
+                opts = {k:v[0] for k,v in parse_qs(parsed.query).items()
+                        if k in ("ext", "start", "end", "sheet", "mode")}
+                ext = opts.pop("ext", "")
+                if ext not in (".docx", ".xlsx", ".pptx"):
+                    raise ValueError("Choose DOCX, XLSX or PPTX.")
+                stream = io.BytesIO(self.rfile.read(size))
+                result = _office_parts(stream, "Document"+ext, ext, opts, attachment=True)
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+            except Exception:
+                self._send_json(400, {"error": "Cannot read this document. Check the format and remove password protection."})
+            else:
+                self._send_json(200, result)
+            return
 
         if path == "/api/config":
             try:

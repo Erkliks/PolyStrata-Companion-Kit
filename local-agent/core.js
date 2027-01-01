@@ -1678,7 +1678,7 @@ async function cancelRun() {
 
 async function sendMessage() {
   if (slotBusy || activeRunId || checkingPdf) return;
-  if (pdfLoading) {showToast("Wait for PDF extraction to finish.");return;}
+  if (pdfLoading) {showToast("Wait for document extraction to finish.");return;}
   const inp = document.getElementById("user-input");
   const text = inp.value.trim();
   if (!text && !pendingImages.length && !pendingPdfs.length) return;
@@ -2208,7 +2208,7 @@ inputEl.addEventListener("paste", e => {
 
 const composerCard = document.getElementById("composer-card");
 async function handleDroppedFiles(fileList) {
-  if(checkingPdf || pdfLoading){showToast("Please finish the current PDF first.");return;}
+  if(checkingPdf || pdfLoading){showToast("Please finish the current document first.");return;}
   const files = Array.from(fileList || []);
   const chatAtDrop = currentChatId;
   const images = [];
@@ -2217,7 +2217,9 @@ async function handleDroppedFiles(fileList) {
   let remainingBytes = 128 * 1024;
   for (const file of files) {
     try {
-      if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+      if (/\.(docx|xlsx|pptx)$/i.test(file.name)) {
+        await loadOffice(file,chatAtDrop);
+      } else if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
         await loadPdf(file,chatAtDrop);
       } else if (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name)) {
         images.push(await resizeImageFile(file, 1600));

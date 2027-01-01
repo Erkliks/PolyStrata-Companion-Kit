@@ -36,6 +36,35 @@ with tempfile.TemporaryDirectory() as td:
     order=deck.slides._sldIdLst
     order.insert(0,order[1])
     deck.save(ws/'test.pptx')
+    if "--attachments" in sys.argv:
+        import json
+        for ext in ["png","jpg","webp","gif","bmp","tiff","avif","ico"]:
+            try:
+                Image.new("RGB",(32,32),"red").save(ws/("format."+ext))
+            except (KeyError,OSError,ValueError):
+                continue
+        Image.new("RGB",(80,80),"blue").save(ws/"test.pdf")
+        print(json.dumps({f.name:base64.b64encode(f.read_bytes()).decode() for f in ws.iterdir()}))
+        sys.exit(0)
+    many=Document()
+    for _ in range(10):
+        many.add_picture(pic)
+    for i in range(85):
+        many.add_paragraph('Item '+str(i))
+    stream=io.BytesIO()
+    many.save(stream)
+    def upload(**opts):
+        return la._office_parts(io.BytesIO(stream.getvalue()),'sample.docx','.docx',opts,attachment=True)
+    data=upload()
+    assert data['total']==95 and data['end']==80 and len(data['images'])==10
+    for i,pos in enumerate(data['positions']):
+        assert data['images'][i]['name'] in data['lines'][pos]
+    assert upload(start=1,end=95)['lines'][-1].endswith('Item 84')
+    assert not upload(start=1,end=10,mode='text')['images']
+    try: upload(start=10,end=96)
+    except ValueError: pass
+    else: raise AssertionError('Oversized range accepted')
+    print("PASS attachment pagination, expanded range, ten embedded images, markers and bounds")
     Path(pic).unlink()
 
     def call(path,**opts):

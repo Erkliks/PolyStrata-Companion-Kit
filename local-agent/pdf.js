@@ -1,10 +1,136 @@
-// Files are opened by the browser. Only the selected text and page images enter the chat.
+// PDFs use PDF.js. Office files are parsed by the local agent. Only selected content enters chat.
 let pendingPdfs = [], pdfLoading = 0, checkingPdf = false;
 const pdfTray = document.getElementById("pdf-tray");
 function clearPdfs() {
   for (const doc of pendingPdfs) doc.task.destroy().catch(()=>{});
   pendingPdfs = [];
   renderPdfs();
+}
+async function readOffice(doc, reset=false) {
+  const params=new URLSearchParams({ext:doc.ext, mode:doc.mode});
+  if(doc.sheet)params.set("sheet",doc.sheet);
+  if(!reset){
+    params.set("start",doc.start);
+    params.set("end",doc.end);
+  }
+  const controller=doc.controller=new AbortController();
+  const response=await agentFetch("/api/office?"+params,{
+    method:"POST",body:doc.file,signal:controller.signal,
+    headers:{"Content-Type":"application/octet-stream"}
+  });
+  const result=await response.json();
+  if(controller.signal.aborted || controller!==doc.controller)throw new DOMException("Selection changed","AbortError");
+  if(!response.ok)throw Error(result.error||"Could not read document.");
+  Object.assign(doc,result,{ready:true,error:""});
+}
+async function loadOffice(file,chat) {
+  if(file.size>128*1048576)throw Error("Office file exceeds 128 MiB.");
+  const doc={office:true,file,name:file.name,ext:file.name.slice(-5).toLowerCase(),mode:"auto"};
+  doc.task={async destroy(){clearTimeout(doc.timer);doc.controller?.abort();}};
+  pdfLoading++;
+  renderPdfs();
+  try{
+    await readOffice(doc,true);
+    if(chat!==currentChatId)throw Error("Chat changed. Attach the document again.");
+    pendingPdfs.push(doc);
+  }finally{
+    pdfLoading--;
+    renderPdfs();
+    scheduleTokenCount(100);
+  }
+}
+function officeRow(doc) {
+  const row=document.createElement("div");
+  row.className="pdf-row office-row";
+  const title=document.createElement("strong");
+  title.textContent=title.title=doc.name;
+  row.append(title);
+  function update(reset=false){
+    clearTimeout(doc.timer);
+    doc.controller?.abort();
+    doc.ready=false;
+    doc.error="";
+    doc.images=[];
+    doc.lines=[];
+    const valid=reset || (Number.isInteger(doc.start) && Number.isInteger(doc.end) &&
+      doc.start>=1 && doc.end>=doc.start && doc.end<=doc.total);
+    if(!valid)doc.error="Choose a valid range.";
+    row.querySelector(".office-pictures")?.remove();
+    note.textContent=doc.error||"Reading selection…";
+    ++tokReqSeq;
+    const status=pdfTray.querySelector(".pdf-status");
+    if(status)status.textContent="";
+    if(!valid)return;
+    doc.timer=setTimeout(async()=>{
+      try{await readOffice(doc,reset);}
+      catch(e){if(e.name==="AbortError")return;doc.error=e.message;}
+      if(!pendingPdfs.includes(doc))return;
+      renderPdfs();
+      scheduleTokenCount(100);
+    },350);
+  }
+  if(doc.sheets.length){
+    const sheet=document.createElement("select");
+    sheet.setAttribute("aria-label","Worksheet");
+    for(const name of doc.sheets)sheet.add(new Option(name,name));
+    sheet.value=doc.sheet;
+    sheet.onchange=()=>{
+      doc.sheet=sheet.value;
+      row.querySelectorAll("input,select:not([aria-label=Worksheet])").forEach(el=>el.disabled=true);
+      update(true);
+    };
+    row.append(sheet);
+  }
+  row.append(doc.unit+"s");
+  for(const key of ["start","end"]){
+    const field=document.createElement("input");
+    field.type="number";field.min=1;field.max=doc.total;field.value=doc[key];
+    field.setAttribute("aria-label",key+" "+doc.unit);
+    field.oninput=()=>{doc[key]=field.valueAsNumber;update();};
+    if(key==="end")row.append("–");
+    row.append(field);
+  }
+  row.append("of "+doc.total);
+  const mode=document.createElement("select");
+  mode.setAttribute("aria-label","Document content");
+  mode.add(new Option("Text + pictures","auto"));
+  mode.add(new Option("Text only","text"));
+  mode.value=doc.mode;
+  mode.onchange=()=>{doc.mode=mode.value;update();};
+  const remove=document.createElement("button");
+  remove.className="xs ghost";remove.title="Remove document";remove.textContent="✕";
+  remove.onclick=()=>{doc.task.destroy();pendingPdfs=pendingPdfs.filter(x=>x!==doc);renderPdfs();scheduleTokenCount();};
+  const note=document.createElement("span");
+  note.className="pdf-note";
+  note.textContent=doc.error||(!doc.ready?"Reading selection…":!doc.total?"Empty selection":
+    doc.images.length+" pictures"+(doc.start>1||doc.end<doc.total?" · Partial range":""));
+  row.append(mode,remove,note);
+  if(doc.images.length){
+    const tray=document.createElement("div");
+    tray.className="office-pictures";
+    for(const im of doc.images){
+      const thumb=new Image();
+      thumb.src=im.dataUrl;thumb.alt=thumb.title=im.name;thumb.loading="lazy";
+      thumb.onclick=()=>openLightbox(im.dataUrl);
+      tray.append(thumb);
+    }
+    row.append(tray);
+  }
+  return row;
+}
+function officeBlock(doc,i,blocks,images){
+  if(!doc.ready)throw Error(doc.error||"Reading document selection…");
+  if(!doc.lines.length)throw Error("No content in this range. Choose another selection.");
+  const title="Office "+(i+1);
+  const sheet=doc.sheet?" · "+JSON.stringify(doc.sheet):"";
+  blocks.push("["+title+": "+JSON.stringify(doc.name)+sheet+" · "+doc.unit+"s "+doc.start+"–"+doc.end+" of "+doc.total+"]");
+  const lines=doc.lines.slice();
+  doc.images.forEach((im,j)=>{
+    const marker="["+title+" · "+im.name.replace(/^Document\.[a-z]+ · /,"")+"]";
+    lines[doc.positions[j]]=marker;
+    images.push({...im,name:doc.name+" · "+im.name,pdfMarker:marker});
+  });
+  blocks.push(lines.join("\n"),"[End "+title+"]");
 }
 function imagePages(doc) {
   const {start,end,pages,mode} = doc;
@@ -31,6 +157,7 @@ function pdfMessage(text) {
   const blocks=[], images=pendingImages.slice();
   if (text) blocks.push(text);
   pendingPdfs.forEach((doc,i)=>{
+    if(doc.office)return officeBlock(doc,i,blocks,images);
     const selected=new Set(imagePages(doc));
     const title="PDF "+(i+1);
     blocks.push("["+title+": "+JSON.stringify(doc.name)+" · pages "+doc.start+"–"+doc.end+" of "+doc.pages.length+"]");
@@ -48,6 +175,7 @@ function pdfMessage(text) {
 function renderPdfs() {
   pdfTray.replaceChildren();
   for(const doc of pendingPdfs){
+    if(doc.office){pdfTray.append(officeRow(doc));continue;}
     const row=document.createElement("div");
     row.className="pdf-row";
     const title=document.createElement("strong");
@@ -90,7 +218,7 @@ function renderPdfs() {
   }
   const status=document.createElement("span");
   status.className="pdf-status";
-  status.textContent=pdfLoading?"Reading PDF…":checkingPdf?"Checking context and preparing pages…":"";
+  status.textContent=pdfLoading?"Reading document…":checkingPdf?"Checking context and preparing documents…":"";
   if(!pdfLoading && !checkingPdf && pendingPdfs.length)status.textContent="Counting tokens…";
   pdfTray.append(status);
 }
@@ -137,18 +265,21 @@ async function loadPdf(file,chat) {
 }
 async function preparePdf(text) {
   const msg=pdfMessage(text);
-  const pictures=(msg.images||[]).filter(im=>im.pdfMarker);
-  let bytes=0;
+  const pictures=(msg.images||[]).filter(im=>im.pdfMarker && Number.isInteger(im.docIndex));
+  let bytes=(msg.images||[]).reduce((sum,im)=>sum+(im.pdfMarker && im.dataUrl?im.dataUrl.length:0),0);
   const cap=appConfig.limits?.rendered_mib||224;
+  if(bytes>cap*1048576)throw Error("Document images exceed "+cap+" MiB. Select a smaller range.");
   for(const [i,doc] of pendingPdfs.entries()){
+    if(doc.office)continue;
     if(!pictures.some(im=>im.docIndex===i) && !doc.pages.slice(doc.start-1,doc.end).some(p=>p.text))
       throw Error("No text on these pages. Choose page images or use OCR.");
   }
   const result=await refreshTokenCount(msg);
-  if(!result?.tokens) throw Error("Cannot check PDF context. Check the backend and retry.");
+  if(!result?.tokens) throw Error("Cannot check document context. Check the backend and retry.");
   const max=serverMaxCtx || (llamaMode()?8192:262144);
-  if(result.tokens+1024>max)throw Error("About "+result.tokens.toLocaleString()+" tokens for "+max.toLocaleString()+" context. Reduce the page range to leave room for the reply.");
-  if(!confirm((result.exact?"":"Estimated ")+result.tokens.toLocaleString()+" / "+max.toLocaleString()+" prompt tokens, including chat and tools. "+pictures.length+" PDF page images. "+(pictures.length?"Vision token costs vary. ":"")+"Send now?"))return null;
+  if(result.tokens+1024>max)throw Error("About "+result.tokens.toLocaleString()+" tokens for "+max.toLocaleString()+" context. Reduce the selected range to leave room for the reply.");
+  const imageCount=msg.images?.length||0;
+  if(!confirm((result.exact?"":"Estimated ")+result.tokens.toLocaleString()+" / "+max.toLocaleString()+" prompt tokens, including chat and tools. "+imageCount+" images. "+(imageCount?"Vision token costs vary. ":"")+"Send now?"))return null;
   let index=0;
   for(const im of pictures){
     pdfTray.querySelector(".pdf-status").textContent="Rendering image "+(++index)+" / "+pictures.length+" · "+(bytes/1048576).toFixed(1)+" / "+cap+" MiB";

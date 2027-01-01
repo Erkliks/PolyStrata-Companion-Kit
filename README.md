@@ -1,6 +1,12 @@
-# PolyStrata Companion Kit v1.2.7
+# PolyStrata Companion Kit v1.2.8
 
-Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.7 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.7/PolyStrata-Companion-Kit-v1.2.7.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.8 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.8/PolyStrata-Companion-Kit-v1.2.8.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+
+## New in 1.2.8
+
+Drop DOCX, XLSX and PPTX files into Local Agent or use the paperclip. Choose paragraphs, worksheet rows or slides, preview embedded pictures, or select text only. The prompt count includes chat history and tools. Image costs are estimates.
+
+The browser sends the file to the local agent for extraction when you attach it or change the selection. Only selected content enters the chat. Each Office file can be up to 128 MiB. Large files start with the first 80 paragraphs, 100 rows or 8 slides. Expand or adjust the range before sending. No new runtime dependencies or engine changes.
 
 ## New in 1.2.7
 
