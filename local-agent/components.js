@@ -331,6 +331,9 @@ function countDiffChanges(text) {
 function describeToolCall(name, args, output = "") {
   const a = (args && typeof args === "object") ? args : {};
   const outStr = String(output || "");
+  if (name === "view_pdf") {
+    return {verb:"PDF", cls:"read", target:a.path || "Document", sub:outStr.match(/pages [0-9–]+ of [0-9]+/)?.[0] || "", summaryLabel:"View PDF pages"};
+  }
   if (name === "view_image") {
     return {verb:"View", cls:"read", target:Array.isArray(a.paths) ? a.paths.join(", ") : a.path || "Images",
             sub:"", summaryLabel:"View images"};
@@ -468,7 +471,7 @@ function makeToolResultCard(name, output, ok = true, denied = false, args = null
         `</div>` +
       `</details>` +
     `</div>`;
-  if (name === "view_image" && images?.length) {
+  if ((name === "view_image" || name === "view_pdf") && images?.length) {
     const tray = document.createElement("div");
     tray.className = "msg-imgs";
     el.querySelector("summary").after(tray);

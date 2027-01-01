@@ -1,6 +1,12 @@
-# PolyStrata Companion Kit v1.2.5
+# PolyStrata Companion Kit v1.2.6
 
-Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.5 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.5/PolyStrata-Companion-Kit-v1.2.5.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.6 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.6/PolyStrata-Companion-Kit-v1.2.6.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+
+## New in 1.2.6
+
+Ask Local Agent to read a PDF by path without attaching it. The view_pdf tool returns page numbers and selectable text. Auto mode adds page previews for graphics and scans through the active vision model. Text mode skips vision. All mode renders every selected page.
+
+Calls default to four pages and accept up to eight at once. Request further ranges for long documents. Workspace permissions and PDF size limits apply. The first launch may need internet to install pypdfium2. No engine changes.
 
 ## New in 1.2.5
 

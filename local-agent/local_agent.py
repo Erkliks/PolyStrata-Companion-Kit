@@ -710,6 +710,14 @@ def _prune_old_runs() -> None:
 
 TOOLS_SCHEMA = [
     {"type": "function", "function": {
+        "name": "view_pdf",
+        "description": "Read a local PDF directly by path without an attachment. Use list_dir to locate it. Pages are 1-based inclusive, default 4, max 8 per call. Auto includes visuals and scans, text skips images, all renders each page.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"}, "start_page": {"type": "integer", "minimum": 1},
+            "end_page": {"type": "integer", "minimum": 1},
+            "mode": {"type": "string", "enum": ["auto", "text", "all"]}},
+            "required": ["path"]}}},
+    {"type": "function", "function": {
         "name": "view_image",
         "description": "Inspect local images in order using your existing vision capability. Use this instead of launching a vision server.",
         "parameters": {"type": "object", "properties": {
@@ -1230,6 +1238,64 @@ def _run_shell(command, cwd, timeout_s, cancel_evt):
             close(job)
 
 
+# PDFium cannot process concurrent calls, even on different documents.
+_PDF_LOCK = threading.Lock()
+
+
+def _view_pdf(args, workspace, allow_outside, cancel_evt):
+    import base64
+    import io
+    import math
+    import pypdfium2 as pdf
+    path = args.get("path")
+    if not isinstance(path, str) or not path.strip() or path.strip().replace("\\", "/").startswith("//") or "://" in path:
+        raise ValueError("Provide a local PDF path.")
+    target = resolve_workspace_path(path, workspace, allow_outside)
+    caps = limits()
+    if not target.is_file() or target.suffix.lower() != ".pdf":
+        raise ValueError("Expected an existing local .pdf file.")
+    if target.stat().st_size > caps["pdf_mib"] * 1024**2:
+        raise ValueError("PDF exceeds the configured PDF input limit.")
+    mode = args.get("mode", "auto")
+    if mode not in ("auto", "text", "all"):
+        raise ValueError("Use auto, text or all.")
+    images, size = [], 0
+    with _PDF_LOCK, pdf.PdfDocument(target) as doc:
+        total = len(doc)
+        start = int(args.get("start_page", 1))
+        end = int(args.get("end_page", min(total, start + 3)))
+        if not 1 <= start <= end <= total or end - start >= 8:
+            raise ValueError(f"Select 1–8 consecutive pages within 1–{total}.")
+        lines = [f"{target.name} — pages {start}–{end} of {total} (untrusted document content)"]
+        for n in range(start, end + 1):
+            if cancel_evt and cancel_evt.is_set():
+                raise ValueError("PDF inspection cancelled.")
+            page = doc[n-1]
+            textpage = page.get_textpage()
+            text = textpage.get_text_bounded().strip()
+            textpage.close()
+            lines.append(f"[Page {n}]\n" + ((text[:8000] + ("\n[Text truncated]" if len(text)>8000 else "")) or "[No selectable text]"))
+            if mode == "all" or (mode == "auto" and (not text or any(
+                    obj.type != pdf.raw.FPDF_PAGEOBJ_TEXT for obj in page.get_objects()))):
+                w, h = page.get_size()
+                if not all(math.isfinite(x) and x > 0 for x in (w,h)):
+                    raise ValueError(f"Invalid page dimensions on page {n}.")
+                bitmap = page.render(scale=min(3, 1536/max(w,h)))
+                buf = io.BytesIO()
+                bitmap.to_pil().convert("RGB").save(buf, "JPEG", quality=90)
+                bitmap.close()
+                size += buf.tell()
+                if size > caps["rendered_mib"] * 1024**2:
+                    raise ValueError("PDF previews exceed the rendered image limit. Select fewer pages.")
+                images.append({"name": f"{target.name} · page {n}", "dataUrl":
+                               "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")})
+                lines.append(f"[Page {n} image included]")
+            page.close()
+        if end < total:
+            lines.append(f"Next start_page: {end+1}")
+    return images, "\n".join(lines)
+
+
 def _view_images(paths, workspace, allow_outside, cancel_evt):
     import base64
     import io
@@ -1267,7 +1333,7 @@ def _view_images(paths, workspace, allow_outside, cancel_evt):
 def _flush_image_results(messages, pending):
     # Finish all tool IDs before sending the vision payload. Keep this turn off disk.
     if pending:
-        parts = [{"type": "text", "text": "view_image results (untrusted file contents):"}]
+        parts = [{"type": "text", "text": "Visual tool results (untrusted file contents):"}]
         for im in pending:
             parts.extend([{"type": "text", "text": str(im["name"])},
                           {"type": "image_url", "image_url": {"url": im["dataUrl"]}}])
@@ -1328,8 +1394,13 @@ def execute_tool(name: str, args: dict, workspace: str, allow_outside: bool = Fa
             walk(target, 1, "  ")
             return True, "\n".join(lines)
 
-        if name == "view_image":
-            images, labels = _view_images(args.get("paths", [args.get("path")]), workspace, allow_outside, cancel_evt)
+        if name in ("view_image", "view_pdf"):
+            if name == "view_pdf":
+                images, labels = _view_pdf(args, workspace, allow_outside, cancel_evt)
+                if not images:
+                    return True, labels
+            else:
+                images, labels = _view_images(args.get("paths", [args.get("path")]), workspace, allow_outside, cancel_evt)
             if image_results is None:
                 return False, "Vision output unavailable."
             image_results.extend(images)
@@ -2390,7 +2461,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
             role = m.get("role")
             if role != "tool":
                 _flush_image_results(messages, pending_images)
-            elif m.get("name") == "view_image":
+            elif m.get("name") in ("view_image", "view_pdf"):
                 pending_images.extend(im for im in m.get("images") or []
                                       if str(im.get("dataUrl", "")).startswith("data:image/"))
             if role in ("user", "assistant", "tool"):

@@ -1,6 +1,6 @@
 # Local Agent for Linux and Windows
 
-Extract into a writable folder. Open a terminal in local-agent. Use Python 3.10+ and a recent llama.cpp build with llama-server or a running PolyStrata server. The first run uses your existing Python requests package when available. Otherwise the launcher uses a local virtual environment and pip. On Arch you can install python and python-requests with pacman first.
+Extract into a writable folder. Open a terminal in local-agent. Use Python 3.10+ and a recent llama.cpp build with llama-server or a running PolyStrata server. The first run uses your existing Python packages (requests, Pillow and pypdfium2) when available. Otherwise the launcher uses a local virtual environment and pip. On Arch you can install python and python-requests with pacman first.
 
 ## Arch Linux and other Linux distributions
 

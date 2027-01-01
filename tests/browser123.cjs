@@ -69,6 +69,8 @@ await p.evaluate(()=>{
  const card=makeToolResultCard("view_image","one",true,false,{paths:["one"]},null,
    [{name:"one",dataUrl:"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="}]);
  card.id="preview-test";
+ const pdf=makeToolResultCard("view_pdf","book.pdf pages 1–2 of 2",true,false,{path:"book.pdf"});
+ if(!pdf.textContent.includes("book.pdf") || !pdf.textContent.includes("of 2")) throw Error("PDF card");
  document.querySelector("#chat").append(card);
  card.scrollIntoView();
  if(card.querySelector("details").open) throw Error("Expanded by default");

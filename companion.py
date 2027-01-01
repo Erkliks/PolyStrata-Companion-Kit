@@ -15,7 +15,7 @@ REQUIRED = [
             "app/serve/server.py", "tokenizer/vocab.json", "profiles/qwen4exp-40x256.prof",
             "local-agent/agent_saves.py","local-agent/local_agent.py", "local-agent/index.html", "requirements-companion.txt"]
 from app.device_profiles import CONTEXT, plan
-IMPORTS = "import numpy,jinja2,regex,yaml,tqdm,requests,PIL.Image,psutil,colorama"
+IMPORTS = "import numpy,jinja2,regex,yaml,tqdm,requests,PIL.Image,pypdfium2,psutil,colorama"
 
 def require(ok, message):
     if not ok:
