@@ -1,6 +1,12 @@
-# PolyStrata Companion Kit v1.2.6
+# PolyStrata Companion Kit v1.2.7
 
-Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.6 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.6/PolyStrata-Companion-Kit-v1.2.6.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.7 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.7/PolyStrata-Companion-Kit-v1.2.7.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+
+## New in 1.2.7
+
+Ask Local Agent to read a local DOCX, XLSX or PPTX by path with view_document. It reads Word body paragraphs and tables, Excel cells and formulas by sheet, and PowerPoint slide text in presentation order. Embedded raster pictures appear as labeled previews in the chat and go to the active vision model. Use text mode to skip pictures.
+
+Select a range of paragraphs, rows or slides and request more as needed. Each call includes up to eight pictures. External links are ignored. Charts, vector art, exact page layout and formula recalculation are outside this reader's scope. No new runtime dependencies or engine changes.
 
 ## New in 1.2.6
 

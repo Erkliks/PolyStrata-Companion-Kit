@@ -66,7 +66,7 @@ assert.equal(await p.locator('#chat > details.tool-card .tool-body').count(),0);
 await p.locator('#chat > details.tool-card > summary').first().click();
 await p.waitForFunction(()=>document.querySelectorAll('#chat > details.tool-card .tool-body').length===256);
 await p.evaluate(()=>{
- const card=makeToolResultCard("view_image","one",true,false,{paths:["one"]},null,
+ const card=makeToolResultCard("view_document","Slide 1",true,false,{path:"one.pptx"},null,
    [{name:"one",dataUrl:"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="}]);
  card.id="preview-test";
  const pdf=makeToolResultCard("view_pdf","book.pdf pages 1–2 of 2",true,false,{path:"book.pdf"});

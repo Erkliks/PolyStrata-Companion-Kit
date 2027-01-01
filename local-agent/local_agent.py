@@ -710,6 +710,14 @@ def _prune_old_runs() -> None:
 
 TOOLS_SCHEMA = [
     {"type": "function", "function": {
+        "name": "view_document",
+        "description": "Read local DOCX body paragraphs, XLSX rows by sheet name, or PPTX slides without attachments. Inclusive start/end from 1, max 80 paragraphs, 100 rows or 8 slides. Auto includes embedded images, text skips them.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type":"string"}, "sheet": {"type":"string"},
+            "start": {"type":"integer","minimum":1}, "end": {"type":"integer","minimum":1},
+            "image_start": {"type":"integer","minimum":1}, "mode":{"type":"string","enum":["auto","text"]}},
+            "required":["path"]}}},
+    {"type": "function", "function": {
         "name": "view_pdf",
         "description": "Read a local PDF directly by path without an attachment. Use list_dir to locate it. Pages are 1-based inclusive, default 4, max 8 per call. Auto includes visuals and scans, text skips images, all renders each page.",
         "parameters": {"type": "object", "properties": {
@@ -1242,6 +1250,210 @@ def _run_shell(command, cwd, timeout_s, cancel_evt):
 _PDF_LOCK = threading.Lock()
 
 
+def _view_document(args, workspace, allow_outside, cancel_evt):
+    """Read selected Office XML parts in memory. Never open external relationships."""
+    import base64
+    import io
+    import posixpath
+    import zipfile
+    import xml.etree.ElementTree as ET
+    from PIL import Image, ImageOps
+
+    path = args.get("path")
+    if not isinstance(path, str) or not path.strip() or path.strip().replace("\\", "/").startswith("//") or "://" in path:
+        raise ValueError("Provide a local Office document path.")
+    target = resolve_workspace_path(path, workspace, allow_outside)
+    ext = target.suffix.lower()
+    if ext not in (".docx", ".xlsx", ".pptx") or not target.is_file():
+        raise ValueError("Expected an existing DOCX, XLSX or PPTX.")
+    if target.stat().st_size > 128 * 1024**2:
+        raise ValueError("Office file exceeds 128 MiB.")
+    mode = args.get("mode", "auto")
+    if mode not in ("auto", "text"):
+        raise ValueError("Use auto or text.")
+    start = int(args.get("start", 1))
+    window = {".docx": 80, ".xlsx": 100, ".pptx": 8}[ext]
+    end = int(args.get("end", start + window - 1))
+    if not 1 <= start <= end or end-start >= window:
+        raise ValueError(f"Use positive 1-based ranges of up to {window} items.")
+    images, lines = [], [f"{target.name} (untrusted document content)"]
+    budget = limits()["rendered_mib"] * 1024**2
+    remaining = 60000
+    image_start = max(1, int(args.get("image_start", 1)))
+    seen = 0
+
+    def check():
+        if cancel_evt and cancel_evt.is_set():
+            raise ValueError("Document inspection cancelled.")
+
+    def tag(el):
+        return el.tag.rsplit("}", 1)[-1]
+
+    def attr(el, key):
+        return next((v for k,v in el.attrib.items() if k.rsplit("}",1)[-1] == key), "")
+
+    with zipfile.ZipFile(target) as z:
+        if len(z.filelist) > 20000 or sum(i.file_size for i in z.filelist) > 256*1024**2:
+            raise ValueError("Office archive exceeds extraction limits.")
+        allowance = 128*1024**2
+
+        def read(part):
+            nonlocal allowance
+            check()
+            size = z.getinfo(part).file_size
+            allowance -= size
+            if size > 32*1024**2 or allowance < 0:
+                raise ValueError("Office part exceeds extraction limits.")
+            return z.read(part)
+
+        def xml(part):
+            data = read(part)
+            if b"<!DOCTYPE" in data.replace(b"\0", b""):
+                raise ValueError("XML document types are unsupported.")
+            return ET.fromstring(data)
+
+        def relations(part):
+            folder, name = posixpath.split(part)
+            rel = posixpath.join(folder, "_rels", name+".rels")
+            if rel not in z.NameToInfo:
+                return {}
+            return {r.get("Id"): posixpath.normpath(posixpath.join(folder,r.get("Target",""))).lstrip("/")
+                    for r in xml(rel) if r.get("TargetMode","Internal") == "Internal"}
+
+        def refs(node, rel):
+            for el in node.iter():
+                if tag(el) in ("blip", "imagedata"):
+                    key = attr(el,"embed") or attr(el,"id")
+                    if key and key in rel:
+                        yield rel[key]
+
+        def item(label, text, pictures):
+            nonlocal remaining, seen, budget
+            check()
+            if remaining <= 0:
+                lines.append(f"[Text budget reached. Resume at {label}]")
+                return False
+            text = text.strip()
+            lines.append(f"[{label}] " + text[:remaining])
+            if len(text) > remaining:
+                lines.append(f"[{label} truncated. Retry a narrower range.]")
+            remaining -= len(text)+len(label)+4
+            if mode == "text":
+                return True
+            for part in pictures:
+                seen += 1
+                if seen < image_start or seen >= image_start+8:
+                    continue
+                try:
+                    raw = read(part)
+                    with Image.open(io.BytesIO(raw), formats=["PNG","JPEG","GIF","BMP","WEBP","TIFF"]) as im:
+                        if im.width*im.height > 40_000_000:
+                            raise ValueError("Embedded image exceeds 40 megapixels.")
+                        im.thumbnail((1536,1536))
+                        frame = ImageOps.exif_transpose(im).convert("RGBA")
+                        canvas = Image.new("RGB",frame.size,"white")
+                        canvas.paste(frame,mask=frame.getchannel("A"))
+                        buf = io.BytesIO()
+                        canvas.save(buf,"JPEG",quality=92,subsampling=0)
+                except (KeyError, OSError):
+                    lines.append(f"[Image {seen} unavailable or unsupported]")
+                    continue
+                budget -= buf.tell()
+                if budget < 0:
+                    raise ValueError("Rendered images exceed limit. Select a smaller range.")
+                name = f"{target.name} · {label} · image {seen}"
+                images.append(dict(name=name,dataUrl="data:image/jpeg;base64,"+
+                                   base64.b64encode(buf.getvalue()).decode("ascii")))
+                lines.append(f"[{name}]")
+            return True
+
+        if ext == ".docx":
+            part = "word/document.xml"
+            rel = relations(part)
+            paragraphs = [el for el in xml(part).iter() if tag(el)=="p"]
+            total = len(paragraphs)
+            unit = "paragraph"
+            for n,p in enumerate(paragraphs[start-1:end],start):
+                text = "".join((el.text or "") if tag(el)=="t" else {"tab":"\t","br":"\n"}.get(tag(el),"")
+                               for el in p.iter())
+                if not item(f"Paragraph {n}",text,refs(p,rel)):
+                    break
+        elif ext == ".pptx":
+            part = "ppt/presentation.xml"
+            rel = relations(part)
+            slides = []
+            for el in xml(part).iterfind("{*}sldIdLst/{*}sldId"):
+                key = next((v for k,v in el.attrib.items() if k.endswith("}id")), None)
+                if key not in rel:
+                    raise ValueError("Slide reference missing from the presentation.")
+                slides.append(rel[key])
+            total = len(slides)
+            unit = "slide"
+            for n,part in enumerate(slides[start-1:end],start):
+                slide = xml(part)
+                text = "\n".join("".join(el.text or "" for el in p.iter() if tag(el)=="t")
+                                 for p in slide.iter() if tag(p)=="p")
+                if not item(f"Slide {n}",text,refs(slide,relations(part))):
+                    break
+        else:
+            part = "xl/workbook.xml"
+            rel = relations(part)
+            sheets = {el.get("name"):rel[attr(el,"id")] for el in xml(part).iter() if tag(el)=="sheet"}
+            name = args.get("sheet") or next(iter(sheets))
+            if name not in sheets:
+                raise ValueError("Choose a sheet from "+", ".join(sheets))
+            lines.append("Sheets: "+", ".join(sheets)+f"\nSelected: {name}")
+            part = sheets[name]
+            sheet = xml(part)
+            rel = relations(part)
+            rows = {int(row.get("r",i)):row for i,row in enumerate(sheet.iterfind(".//{*}row"),1)}
+            pics = {}
+            for drawing in sheet.iterfind(".//{*}drawing"):
+                link = rel.get(attr(drawing,"id"))
+                if not link:
+                    continue
+                links = relations(link)
+                for anchor in xml(link):
+                    row = 1+int(anchor.findtext("{*}from/{*}row","0"))
+                    pics.setdefault(row,[]).extend(refs(anchor,links))
+            total = max([*rows,*pics,1])
+            unit = "row"
+            def rich(node):
+                return "".join(t.text or "" for t in node.iter() if tag(t)=="t")
+            shared = [rich(si) for si in xml("xl/sharedStrings.xml")] if "xl/sharedStrings.xml" in z.NameToInfo else []
+            for n in range(start,min(total,end)+1):
+                cells = []
+                row_length = 0
+                for c in rows.get(n,()):
+                    if tag(c)!="c":
+                        continue
+                    v = c.findtext("{*}v","")
+                    if c.get("t")=="s" and v:
+                        v = shared[int(v)]
+                    elif c.get("t")=="inlineStr":
+                        v = rich(c)
+                    elif c.get("t")=="b":
+                        v = "TRUE" if v=="1" else "FALSE"
+                    formula = c.findtext("{*}f")
+                    if formula:
+                        v = "="+formula+(" (cached "+v+")" if v else "")
+                    cells.append(c.get("r","?")+": "+v[:60001])
+                    row_length += len(cells[-1]) + 3
+                    if row_length > remaining:
+                        cells.append("[More cells omitted]")
+                        break
+                if (cells or n in pics) and not item(f"{name} row {n}"," | ".join(cells),pics.get(n,())):
+                    break
+        if start > total and total:
+            raise ValueError(f"Document has {total} {unit}s.")
+        lines.insert(1,f"{unit.capitalize()}s {start}–{min(end,total)} of {total}" if total else "Empty document")
+        if end < total:
+            lines.append(f"Next start: {end+1}")
+        if seen >= image_start+8:
+            lines.append(f"More pictures in this range. Repeat with image_start={image_start+8}.")
+    return images, "\n".join(lines)
+
+
 def _view_pdf(args, workspace, allow_outside, cancel_evt):
     import base64
     import io
@@ -1394,9 +1606,10 @@ def execute_tool(name: str, args: dict, workspace: str, allow_outside: bool = Fa
             walk(target, 1, "  ")
             return True, "\n".join(lines)
 
-        if name in ("view_image", "view_pdf"):
-            if name == "view_pdf":
-                images, labels = _view_pdf(args, workspace, allow_outside, cancel_evt)
+        if name in ("view_image", "view_pdf", "view_document"):
+            if name in ("view_pdf", "view_document"):
+                reader = _view_pdf if name == "view_pdf" else _view_document
+                images, labels = reader(args, workspace, allow_outside, cancel_evt)
                 if not images:
                     return True, labels
             else:
@@ -2461,7 +2674,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
             role = m.get("role")
             if role != "tool":
                 _flush_image_results(messages, pending_images)
-            elif m.get("name") in ("view_image", "view_pdf"):
+            elif m.get("name") in ("view_image", "view_pdf", "view_document"):
                 pending_images.extend(im for im in m.get("images") or []
                                       if str(im.get("dataUrl", "")).startswith("data:image/"))
             if role in ("user", "assistant", "tool"):
