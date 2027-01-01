@@ -2065,7 +2065,7 @@ async function attachToRun(runId, chatId) {
           }
           scrollBottom();
         } else if (ev.type === "tool_result") {
-          const fresh = makeToolResultCard(ev.name, ev.output, ev.ok, ev.denied, ev.args, ev.stats);
+          const fresh = makeToolResultCard(ev.name, ev.output, ev.ok, ev.denied, ev.args, ev.stats, ev.images);
           const old = liveToolCards[ev.tool_call_id];
           if (old && old.parentNode) old.parentNode.replaceChild(fresh, old);
           else chat.appendChild(fresh);

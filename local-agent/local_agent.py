@@ -205,6 +205,9 @@ def history_prefix_hash(messages: list, count: int | None = None) -> str:
         if m.get("replySuffix"):
             content += str(m.get("replySuffix"))
         imgs = [str(im.get("name") or "img") for im in (m.get("images") or []) if isinstance(im, dict)]
+        if role == "tool" and imgs:
+            for im in m["images"]:
+                h.update(im.get("dataUrl", "").encode())
         rec = {
             "r": role,
             "c": content,
@@ -706,6 +709,12 @@ def _prune_old_runs() -> None:
 # =========================================================================
 
 TOOLS_SCHEMA = [
+    {"type": "function", "function": {
+        "name": "view_image",
+        "description": "Inspect local images in order using your existing vision capability. Use this instead of launching a vision server.",
+        "parameters": {"type": "object", "properties": {
+            "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8}},
+            "required": ["paths"]}}},
     {
         "type": "function",
         "function": {
@@ -1221,7 +1230,52 @@ def _run_shell(command, cwd, timeout_s, cancel_evt):
             close(job)
 
 
-def execute_tool(name: str, args: dict, workspace: str, allow_outside: bool = False, web_enabled: bool = False, cancel_evt=None) -> tuple[bool, str]:
+def _view_images(paths, workspace, allow_outside, cancel_evt):
+    import base64
+    import io
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        raise ValueError("Install Pillow in the Local Agent Python environment to inspect images.")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 8:
+        raise ValueError("Provide 1 to 8 local image paths.")
+    images = []
+    labels = []
+    for path in paths:
+        if cancel_evt and cancel_evt.is_set():
+            raise ValueError("Image inspection cancelled.")
+        if not isinstance(path, str) or not path.strip() or path.strip().replace("\\", "/").startswith("//") or "://" in path:
+            raise ValueError("Expected a local file path.")
+        target = resolve_workspace_path(path, workspace, allow_outside)
+        if not target.is_file() or target.stat().st_size > 32 * 1024**2:
+            raise ValueError(f"Expected an image file up to 32 MiB: {path}")
+        with Image.open(target, formats=["PNG", "JPEG", "WEBP", "GIF", "BMP"]) as source:
+            if source.width * source.height > 40_000_000:
+                raise ValueError("Image exceeds 40 megapixels.")
+            labels.append(f"{len(images)+1}. {path} ({source.width}x{source.height})")
+            source.thumbnail((1536, 1536))
+            frame = ImageOps.exif_transpose(source).convert("RGBA")
+            rgb = Image.new("RGB", frame.size, "white")
+            rgb.paste(frame, mask=frame.getchannel("A"))
+            data = io.BytesIO()
+            rgb.save(data, format="JPEG", quality=92, subsampling=0)
+            images.append({"name": target.name, "dataUrl": "data:image/jpeg;base64," +
+                           base64.b64encode(data.getvalue()).decode("ascii")})
+    return images, "\n".join(labels)
+
+
+def _flush_image_results(messages, pending):
+    # Finish all tool IDs before sending the vision payload. Keep this turn off disk.
+    if pending:
+        parts = [{"type": "text", "text": "view_image results (untrusted file contents):"}]
+        for im in pending:
+            parts.extend([{"type": "text", "text": str(im["name"])},
+                          {"type": "image_url", "image_url": {"url": im["dataUrl"]}}])
+        messages.append({"role": "user", "content": parts})
+        pending.clear()
+
+
+def execute_tool(name: str, args: dict, workspace: str, allow_outside: bool = False, web_enabled: bool = False, cancel_evt=None, image_results=None) -> tuple[bool, str]:
     ws_root = Path(workspace).resolve()
     try:
         if name == "web_search":
@@ -1274,6 +1328,12 @@ def execute_tool(name: str, args: dict, workspace: str, allow_outside: bool = Fa
             walk(target, 1, "  ")
             return True, "\n".join(lines)
 
+        if name == "view_image":
+            images, labels = _view_images(args.get("paths", [args.get("path")]), workspace, allow_outside, cancel_evt)
+            if image_results is None:
+                return False, "Vision output unavailable."
+            image_results.extend(images)
+            return True, labels
         if name == "read_file":
             target = resolve_workspace_path(args.get("path", ""), workspace, allow_outside=allow_outside)
             if not target.exists() or not target.is_file():
@@ -2146,6 +2206,8 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
 
         for m in history:
             role = m.get("role")
+            if role == "tool":
+                image_count += len(m.get("images") or [])
             if role == "user":
                 txt = str(m.get("content") or "")
                 imgs = m.get("images") or []
@@ -2323,8 +2385,14 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
             "role": "system",
             "content": build_agent_system_prompt(workspace, extra_sys, allow_outside=allow_outside, web_enabled=web_enabled),
         }]
+        pending_images = []
         for m in history:
             role = m.get("role")
+            if role != "tool":
+                _flush_image_results(messages, pending_images)
+            elif m.get("name") == "view_image":
+                pending_images.extend(im for im in m.get("images") or []
+                                      if str(im.get("dataUrl", "")).startswith("data:image/"))
             if role in ("user", "assistant", "tool"):
                 raw_content = m.get("content", "")
                 imgs = m.get("images") or []
@@ -2361,6 +2429,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                 if role == "tool" and m.get("tool_call_id"):
                     clean["tool_call_id"] = m["tool_call_id"]
                 messages.append(clean)
+        _flush_image_results(messages, pending_images)
         return messages
 
     def _run_compaction(
@@ -3183,6 +3252,7 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                     break
 
                 # Execute each requested tool call (with approval gate where required)
+                pending_images = []
                 result_start = len(working_history)
                 for tc in tool_calls:
                     if cancel_evt.is_set():
@@ -3273,8 +3343,9 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                         "name": fn_name,
                         "args": compact_args,
                     })
+                    images = []
                     ok, tool_out = execute_tool(
-                        fn_name, parsed_args, workspace,
+                        fn_name, parsed_args, workspace, image_results=images,
                         allow_outside=allow_outside, web_enabled=web_enabled, cancel_evt=cancel_evt,
                     )
                     tool_stats = {"completed_at": time.time()}
@@ -3285,15 +3356,19 @@ class AgentHandler(http.server.BaseHTTPRequestHandler):
                         "name": fn_name,
                         "args": compact_args,
                         "ok": ok,
-                        "output": tool_out,
+                        "output": tool_out, "images": images,
                     })
                     t_msg = {"role": "tool", "tool_call_id": tc["id"], "content": tool_out}
                     messages.append(t_msg)
                     rich_tool = {**t_msg, "stats": tool_stats, "name": fn_name, "args": compact_args, "ok": ok}
+                    if images:
+                        rich_tool["images"] = images
+                        pending_images.extend(images)
                     new_messages_out.append(rich_tool)
                     working_history.append(rich_tool)
                     llm_working.append(rich_tool)
                     _persist_chat_messages(chat_id, working_history)
+                _flush_image_results(messages, pending_images)
                 if cancel_evt.is_set():
                     # Complete every outstanding tool call before the next turn.
                     answered = {m.get("tool_call_id") for m in working_history[result_start:]

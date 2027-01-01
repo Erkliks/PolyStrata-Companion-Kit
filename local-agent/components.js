@@ -43,7 +43,7 @@ async function renderSteps(target, list, first, end) {
         target.append(makeAssistantCard(m.content,m.think,m.stats,m.tool_calls,first+j,false,false));
       } else if (m.role === "tool") {
         const input = m.args && Object.keys(m.args).length ? m.args : args.get(m.tool_call_id);
-        target.append(makeToolResultCard(m.name || "tool",m.content,m.ok !== false,m.denied,input,m.stats));
+        target.append(makeToolResultCard(m.name || "tool",m.content,m.ok !== false,m.denied,input,m.stats,m.images));
       }
     });
   } catch (e) {
@@ -331,6 +331,10 @@ function countDiffChanges(text) {
 function describeToolCall(name, args, output = "") {
   const a = (args && typeof args === "object") ? args : {};
   const outStr = String(output || "");
+  if (name === "view_image") {
+    return {verb:"View", cls:"read", target:Array.isArray(a.paths) ? a.paths.join(", ") : a.path || "Images",
+            sub:"", summaryLabel:"View images"};
+  }
   if (name === "read_file") {
     let file = a.path || "";
     let range = "";
@@ -406,7 +410,7 @@ function summarizeToolTarget(name, args) {
   return [d.target, d.sub].filter(Boolean).join(" • ");
 }
 
-function makeToolResultCard(name, output, ok = true, denied = false, args = null, stats = null) {
+function makeToolResultCard(name, output, ok = true, denied = false, args = null, stats = null, images = []) {
   const el = document.createElement("div");
   el.className = "tool-card" + (ok ? "" : " err");
   const info = describeToolCall(name, args, output);
@@ -464,6 +468,18 @@ function makeToolResultCard(name, output, ok = true, denied = false, args = null
         `</div>` +
       `</details>` +
     `</div>`;
+  if (name === "view_image" && images?.length) {
+    const tray = document.createElement("div");
+    tray.className = "msg-imgs";
+    el.querySelector("summary").after(tray);
+    for (const im of images) {
+      const img = new Image();
+      img.alt = img.title = im.name;
+      img.onclick = () => openLightbox(img.src);
+      tray.append(img);
+      lazyImage(img, im);
+    }
+  }
   const copyBtn = el.querySelector(".btn-copy-tool");
   if (copyBtn) copyBtn.onclick = () => copyText(outText, copyBtn);
   return decorateCard(el, "tool", { name, ok, denied, stats });

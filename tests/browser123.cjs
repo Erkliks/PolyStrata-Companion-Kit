@@ -65,6 +65,16 @@ assert.equal(await p.evaluate(()=>historyMessages[0].checkpoints[0].count),256);
 assert.equal(await p.locator('#chat > details.tool-card .tool-body').count(),0);
 await p.locator('#chat > details.tool-card > summary').first().click();
 await p.waitForFunction(()=>document.querySelectorAll('#chat > details.tool-card .tool-body').length===256);
+await p.evaluate(()=>{
+ const card=makeToolResultCard("view_image","one",true,false,{paths:["one"]},null,
+   [{name:"one",dataUrl:"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="}]);
+ card.id="preview-test";
+ document.querySelector("#chat").append(card);
+ card.scrollIntoView();
+ if(card.querySelector("details").open) throw Error("Expanded by default");
+ card.querySelector("summary").click();
+});
+await p.waitForFunction(()=>document.querySelector("#preview-test img").naturalWidth===1);
 assert.deepEqual(errors,[]);
 console.log("PASS Chrome initial page, lazy tool/image/archive, scroll anchors, jump, send, prior DOM, export, reload, retry, edit, rewind and compact");
 }finally{await browser?.close();proc.stdin.end()}

@@ -1,6 +1,12 @@
-# PolyStrata Companion Kit v1.2.4
+# PolyStrata Companion Kit v1.2.5
 
-Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.4 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.4/PolyStrata-Companion-Kit-v1.2.4.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+Independent Windows x64 launcher for PolyStrata and Local Agent Studio. [Download v1.2.5 for Windows](https://github.com/Erkliks/PolyStrata-Companion-Kit/releases/download/v1.2.5/PolyStrata-Companion-Kit-v1.2.5.zip). See [START_HERE.txt](START_HERE.txt) for hardware profiles, download sizes and startup options.
+
+## New in 1.2.5
+
+Local Agent can now inspect up to eight local images per view_image call through the active vision model. Expand the tool result to see the saved previews. Workspace permissions apply. No separate model server is needed.
+
+PNG, JPEG, WebP, GIF and BMP are supported (first frame, up to 32 MiB and 40 megapixels per file). Images are resized to fit 1536 pixels per side and saved with the chat. Standalone Local Agent users need Pillow.
 
 ## New in 1.2.4
 
